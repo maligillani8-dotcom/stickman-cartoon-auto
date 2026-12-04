@@ -12,6 +12,7 @@ import shutil
 from gtts import gTTS
 from PIL import Image, ImageDraw, ImageFont
 import edge_tts
+from huggingface_hub import InferenceClient
 from google import genai
 from google.genai import types
 from google.oauth2.credentials import Credentials
@@ -24,6 +25,7 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 POLLINATIONS_API_KEY = os.environ.get("POLLINATIONS_API_KEY")
+HF_API_KEY = os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_API_KEY")
 
 YT_CLIENT_ID = os.environ.get("YT_CLIENT_ID")
 YT_CLIENT_SECRET = os.environ.get("YT_CLIENT_SECRET")
@@ -37,6 +39,8 @@ WIDTH, HEIGHT = 1080, 1920  # YouTube Shorts (9:16)
 FPS = 30
 VOICE = "en-US-AndrewNeural"
 IMAGE_GEN_MODEL = "gemini-2.5-flash-image"
+HF_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell"
+HF_PROVIDER = "fal-ai"
 HISTORY_FILE = "history.json"
 OUTPUT_MP4 = "final_stickman_short.mp4"
 STORYBOARD_JSON = "storyboard_test.json"
@@ -279,7 +283,7 @@ async def synthesize_scene_audio(text, out_mp3):
     return duration
 
 
-# --- 3. GENERATE SCENE ILLUSTRATION (GEMINI -> POLLINATIONS -> OPENAI -> PILLOW) ---
+# --- 3. GENERATE SCENE ILLUSTRATION (GEMINI -> POLLINATIONS -> HUGGING FACE -> OPENAI -> PILLOW) ---
 def _save_resized_image_bytes(raw_bytes, out_png):
     with open(out_png, "wb") as f:
         f.write(raw_bytes)
@@ -287,19 +291,70 @@ def _save_resized_image_bytes(raw_bytes, out_png):
     img.save(out_png)
 
 
-def _fallback_scene_image(scene_text, out_png):
-    img = Image.new("RGB", (WIDTH, HEIGHT), (28, 34, 54))
+def _draw_comic_character(draw, cx, ground_y, shirt_color, mood="normal", arm_raise=False):
+    draw.line([(cx - 10, ground_y - 230), (cx - 75, ground_y)], fill=(20, 20, 20), width=16)
+    draw.line([(cx + 10, ground_y - 230), (cx + 75, ground_y)], fill=(20, 20, 20), width=16)
+
+    shoulder_y = ground_y - 395
+    if arm_raise:
+        draw.line([(cx - 85, shoulder_y), (cx - 175, shoulder_y - 120)], fill=(20, 20, 20), width=14)
+        draw.line([(cx + 85, shoulder_y), (cx + 175, shoulder_y - 95)], fill=(20, 20, 20), width=14)
+    else:
+        draw.line([(cx - 85, shoulder_y), (cx - 155, shoulder_y + 75)], fill=(20, 20, 20), width=14)
+        draw.line([(cx + 85, shoulder_y), (cx + 155, shoulder_y + 75)], fill=(20, 20, 20), width=14)
+
+    draw.rounded_rectangle(
+        [cx - 90, ground_y - 425, cx + 90, ground_y - 225],
+        radius=26,
+        fill=shirt_color,
+        outline=(20, 20, 20),
+        width=10,
+    )
+
+    head_cy = ground_y - 535
+    r = 95
+    draw.ellipse([cx - r, head_cy - r, cx + r, head_cy + r], fill=(255, 255, 255), outline=(20, 20, 20), width=12)
+
+    draw.ellipse([cx - 42, head_cy - 22, cx - 16, head_cy + 4], fill=(20, 20, 20))
+    draw.ellipse([cx + 16, head_cy - 22, cx + 42, head_cy + 4], fill=(20, 20, 20))
+
+    if mood == "shocked":
+        draw.line([(cx - 48, head_cy - 44), (cx - 14, head_cy - 54)], fill=(20, 20, 20), width=7)
+        draw.line([(cx + 14, head_cy - 54), (cx + 48, head_cy - 44)], fill=(20, 20, 20), width=7)
+        draw.ellipse([cx - 22, head_cy + 24, cx + 22, head_cy + 62], fill=(20, 20, 20))
+    elif mood == "thinking":
+        draw.line([(cx - 48, head_cy - 42), (cx - 14, head_cy - 36)], fill=(20, 20, 20), width=7)
+        draw.line([(cx + 14, head_cy - 52), (cx + 48, head_cy - 36)], fill=(20, 20, 20), width=7)
+        draw.line([(cx - 26, head_cy + 42), (cx + 26, head_cy + 36)], fill=(20, 20, 20), width=7)
+    else:
+        draw.line([(cx - 48, head_cy - 40), (cx - 14, head_cy - 40)], fill=(20, 20, 20), width=7)
+        draw.line([(cx + 14, head_cy - 40), (cx + 48, head_cy - 40)], fill=(20, 20, 20), width=7)
+        draw.arc([cx - 34, head_cy + 12, cx + 34, head_cy + 52], 10, 170, fill=(20, 20, 20), width=8)
+
+
+def _fallback_scene_image(scene_text, out_png, scene_idx=0):
+    palettes = [
+        ((24, 32, 56), (42, 56, 92), (255, 196, 36), (72, 185, 255)),
+        ((32, 26, 52), (58, 46, 88), (255, 118, 94), (96, 224, 168)),
+        ((22, 42, 48), (38, 72, 82), (255, 206, 64), (255, 138, 101)),
+    ]
+    bg_top, bg_bot, shirt1, shirt2 = palettes[scene_idx % len(palettes)]
+
+    img = Image.new("RGB", (WIDTH, HEIGHT), bg_top)
     draw = ImageDraw.Draw(img)
-    cx = WIDTH // 2
-    ground_y = 1350
-    draw.line([(120, ground_y), (WIDTH - 120, ground_y)], fill=(230, 235, 245), width=8)
-    draw.line([(cx, ground_y - 240), (cx - 80, ground_y)], fill=(20, 20, 20), width=14)
-    draw.line([(cx, ground_y - 240), (cx + 80, ground_y)], fill=(20, 20, 20), width=14)
-    draw.rounded_rectangle([cx - 95, ground_y - 430, cx + 95, ground_y - 230], radius=24, fill=(255, 196, 36), outline=(20, 20, 20), width=8)
-    draw.ellipse([cx - 95, ground_y - 625, cx + 95, ground_y - 435], fill=(255, 255, 255), outline=(20, 20, 20), width=12)
-    draw.ellipse([cx - 42, ground_y - 545, cx - 18, ground_y - 521], fill=(20, 20, 20))
-    draw.ellipse([cx + 18, ground_y - 545, cx + 42, ground_y - 521], fill=(20, 20, 20))
-    draw.arc([cx - 35, ground_y - 505, cx + 35, ground_y - 465], 0, 180, fill=(20, 20, 20), width=8)
+
+    draw.rectangle([0, 920, WIDTH, HEIGHT], fill=bg_bot)
+    draw.rectangle([28, 28, WIDTH - 28, HEIGHT - 28], outline=(245, 248, 255), width=8)
+
+    ground_y = 1320
+    draw.rectangle([60, ground_y, WIDTH - 60, ground_y + 18], fill=(235, 240, 250))
+
+    moods = ["normal", "thinking", "shocked"]
+    mood = moods[scene_idx % len(moods)]
+    _draw_comic_character(draw, WIDTH // 2 - 170, ground_y, shirt1, mood=mood, arm_raise=(scene_idx % 2 == 0))
+    _draw_comic_character(draw, WIDTH // 2 + 170, ground_y, shirt2, mood="normal", arm_raise=(scene_idx % 2 == 1))
+
+    draw.rounded_rectangle([70, 1410, WIDTH - 70, 1760], radius=28, fill=(16, 20, 34), outline=(255, 255, 255), width=4)
 
     try:
         font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 40)
@@ -311,7 +366,7 @@ def _fallback_scene_image(scene_text, out_png):
     for w in words:
         test = f"{current} {w}".strip()
         bbox = draw.textbbox((0, 0), test, font=font)
-        if bbox[2] - bbox[0] <= WIDTH - 200:
+        if bbox[2] - bbox[0] <= WIDTH - 220:
             current = test
         else:
             if current:
@@ -320,12 +375,12 @@ def _fallback_scene_image(scene_text, out_png):
     if current:
         lines.append(current)
 
-    y = 1440
-    for line in lines[:3]:
+    y = 1455
+    for line in lines[:4]:
         bbox = draw.textbbox((0, 0), line, font=font)
         w = bbox[2] - bbox[0]
         draw.text(((WIDTH - w) // 2, y), line, font=font, fill=(255, 255, 255))
-        y += 54
+        y += 62
 
     img.save(out_png)
 
@@ -366,15 +421,34 @@ def _try_pollinations_image(full_prompt, out_png, seed=42):
     return "Pollinations"
 
 
+def _try_huggingface_image(full_prompt, out_png):
+    hf_token = (HF_API_KEY or "").strip()
+    if not hf_token:
+        raise RuntimeError("HF_TOKEN not set")
+    client = InferenceClient(
+        provider=HF_PROVIDER,
+        api_key=hf_token,
+    )
+    img = client.text_to_image(
+        full_prompt[:950],
+        model=HF_IMAGE_MODEL,
+    )
+    if img is None:
+        raise RuntimeError("Hugging Face returned no image")
+    img = img.convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+    img.save(out_png)
+    return f"HuggingFace ({HF_PROVIDER}/{HF_IMAGE_MODEL})"
+
+
 def _try_openai_image(full_prompt, out_png):
     if not OPENAI_API_KEY:
         raise RuntimeError("OPENAI_API_KEY not set")
     res = _http_post_json(
         "[https://api.openai.com/v1/images/generations](https://api.openai.com/v1/images/generations)",
         {
-            "model": "gpt-image-1",
+            "model": "dall-e-3",
             "prompt": full_prompt[:1000],
-            "size": "1024x1536",
+            "size": "1024x1792",
         },
         {"Authorization": f"Bearer {OPENAI_API_KEY.strip()}"},
         timeout=90,
@@ -400,6 +474,7 @@ def generate_scene_image(scene, out_png, scene_idx=0):
     image_providers = [
         ("Gemini Image", lambda: _try_gemini_image(full_prompt, out_png)),
         ("Pollinations", lambda: _try_pollinations_image(full_prompt, out_png, seed=100 + scene_idx)),
+        ("Hugging Face", lambda: _try_huggingface_image(full_prompt, out_png)),
         ("OpenAI Image", lambda: _try_openai_image(full_prompt, out_png)),
     ]
 
@@ -411,7 +486,7 @@ def generate_scene_image(scene, out_png, scene_idx=0):
         except Exception as exc:
             print(f"    [{name} fallback] {exc}")
 
-    _fallback_scene_image(scene_desc, out_png)
+    _fallback_scene_image(scene_desc, out_png, scene_idx=scene_idx)
     print("    Scene image ready via fallback renderer")
 
 
