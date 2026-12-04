@@ -28,7 +28,8 @@ PRIVACY_STATUS = "private"  # "private" | "unlisted" | "public"
 WIDTH, HEIGHT = 1080, 1920  # YouTube Shorts (9:16)
 FPS = 30
 VOICE = "en-US-AndrewNeural"
-IMAGE_MODEL = "imagen-3.0-generate-002"
+IMAGE_GEN_MODEL = "gemini-2.5-flash-image"
+IMAGEN_FALLBACK_MODEL = "imagen-3.0-generate-002"
 HISTORY_FILE = "history.json"
 OUTPUT_MP4 = "final_stickman_short.mp4"
 STORYBOARD_JSON = "storyboard_test.json"
@@ -184,7 +185,7 @@ async def synthesize_scene_audio(text, out_mp3):
     return duration
 
 
-# --- 3. GENERATE SCENE ILLUSTRATION (IMAGEN + PILLOW FALLBACK) ---
+# --- 3. GENERATE SCENE ILLUSTRATION (GEMINI IMAGE + IMAGEN + PILLOW FALLBACK) ---
 def _fallback_scene_image(scene_text, out_png):
     img = Image.new("RGB", (WIDTH, HEIGHT), (28, 34, 54))
     draw = ImageDraw.Draw(img)
@@ -200,10 +201,38 @@ def _fallback_scene_image(scene_text, out_png):
     draw.arc([cx - 35, ground_y - 505, cx + 35, ground_y - 465], 0, 180, fill=(20, 20, 20), width=8)
 
     try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 42)
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 40)
     except Exception:
         font = ImageFont.load_default()
-    draw.text((120, 1450), scene_text[:90], font=font, fill=(255, 255, 255))
+
+    words = scene_text.split()
+    lines, current = [], ""
+    for w in words:
+        test = f"{current} {w}".strip()
+        bbox = draw.textbbox((0, 0), test, font=font)
+        if bbox[2] - bbox[0] <= WIDTH - 200:
+            current = test
+        else:
+            if current:
+                lines.append(current)
+            current = w
+    if current:
+        lines.append(current)
+
+    y = 1440
+    for line in lines[:3]:
+        bbox = draw.textbbox((0, 0), line, font=font)
+        w = bbox[2] - bbox[0]
+        draw.text(((WIDTH - w) // 2, y), line, font=font, fill=(255, 255, 255))
+        y += 54
+
+    img.save(out_png)
+
+
+def _save_resized_image(raw_bytes, out_png):
+    with open(out_png, "wb") as f:
+        f.write(raw_bytes)
+    img = Image.open(out_png).convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
     img.save(out_png)
 
 
@@ -212,9 +241,31 @@ def generate_scene_image(scene, out_png):
     scene_desc = scene.get("image_prompt") or scene.get("narration", "")
     full_prompt = f"{STYLE_ANCHOR} Scene action: {scene_desc}"
 
+    # 1) Primary: generate_content with image model
+    try:
+        resp = client.models.generate_content(
+            model=IMAGE_GEN_MODEL,
+            contents=full_prompt,
+            config=types.GenerateContentConfig(
+                response_modalities=["IMAGE"],
+            ),
+        )
+        candidates = getattr(resp, "candidates", None) or []
+        for cand in candidates:
+            content = getattr(cand, "content", None)
+            for part in (getattr(content, "parts", None) or []):
+                inline_data = getattr(part, "inline_data", None)
+                if inline_data and getattr(inline_data, "data", None):
+                    _save_resized_image(inline_data.data, out_png)
+                    print(f"    Scene image ready via {IMAGE_GEN_MODEL}")
+                    return
+    except Exception as exc:
+        print(f"    [{IMAGE_GEN_MODEL} fallback] {repr(exc)}")
+
+    # 2) Secondary: Imagen model fallback
     try:
         result = client.models.generate_images(
-            model=IMAGE_MODEL,
+            model=IMAGEN_FALLBACK_MODEL,
             prompt=full_prompt,
             config=types.GenerateImagesConfig(
                 number_of_images=1,
@@ -226,14 +277,11 @@ def generate_scene_image(scene, out_png):
         if generated and getattr(generated[0], "image", None):
             img_bytes = getattr(generated[0].image, "image_bytes", None)
             if img_bytes:
-                with open(out_png, "wb") as f:
-                    f.write(img_bytes)
-                img = Image.open(out_png).convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-                img.save(out_png)
-                print(f"    Scene image ready via {IMAGE_MODEL}")
+                _save_resized_image(img_bytes, out_png)
+                print(f"    Scene image ready via {IMAGEN_FALLBACK_MODEL}")
                 return
     except Exception as exc:
-        print(f"    [Image API fallback] {exc}")
+        print(f"    [{IMAGEN_FALLBACK_MODEL} fallback] {repr(exc)}")
 
     _fallback_scene_image(scene_desc, out_png)
     print("    Scene image ready via fallback renderer")
