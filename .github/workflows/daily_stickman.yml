@@ -25,6 +25,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Run Stickman Pipeline
