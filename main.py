@@ -2,6 +2,7 @@ import os
 import json
 import math
 import time
+import base64
 import asyncio
 import urllib.parse
 import urllib.request
@@ -48,6 +49,10 @@ STYLE_ANCHOR = (
 )
 
 
+def _clean_url(raw_url):
+    return (raw_url or "").strip().lstrip("[").rstrip("]")
+
+
 # --- JSON HELPER ---
 def _parse_and_validate_storyboard(raw_text, past_topics):
     text = (raw_text or "").strip()
@@ -80,9 +85,10 @@ def _parse_and_validate_storyboard(raw_text, past_topics):
 
 
 def _http_post_json(url, payload, headers, timeout=60):
+    clean_url = _clean_url(url)
     data_bytes = json.dumps(payload).encode("utf-8")
     req_headers = {"Content-Type": "application/json", **headers}
-    req = urllib.request.Request(url, data=data_bytes, headers=req_headers, method="POST")
+    req = urllib.request.Request(clean_url, data=data_bytes, headers=req_headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -345,10 +351,12 @@ def _try_gemini_image(full_prompt, out_png):
 
 def _try_pollinations_image(full_prompt, out_png, seed=42):
     encoded_prompt = urllib.parse.quote(full_prompt[:900])
-    url = f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded_prompt}?width={WIDTH}&height={HEIGHT}&seed={seed}&nologo=true"
+    url = _clean_url(
+        f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded_prompt}?width={WIDTH}&height={HEIGHT}&seed={seed}&nologo=true"
+    )
     headers = {"User-Agent": "Mozilla/5.0"}
     if POLLINATIONS_API_KEY:
-        headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
+        headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY.strip()}"
     req = urllib.request.Request(url, headers=headers, method="GET")
     with urllib.request.urlopen(req, timeout=90) as resp:
         img_bytes = resp.read()
@@ -368,18 +376,18 @@ def _try_openai_image(full_prompt, out_png):
             "prompt": full_prompt[:1000],
             "size": "1024x1536",
         },
-        {"Authorization": f"Bearer {OPENAI_API_KEY}"},
+        {"Authorization": f"Bearer {OPENAI_API_KEY.strip()}"},
         timeout=90,
     )
     data = res.get("data") or []
     if not data:
         raise RuntimeError("No image data from OpenAI")
     if data[0].get("b64_json"):
-        import base64
         _save_resized_image_bytes(base64.b64decode(data[0]["b64_json"]), out_png)
         return "OpenAI Images"
     if data[0].get("url"):
-        with urllib.request.urlopen(data[0]["url"], timeout=60) as resp:
+        img_url = _clean_url(data[0]["url"])
+        with urllib.request.urlopen(img_url, timeout=60) as resp:
             _save_resized_image_bytes(resp.read(), out_png)
         return "OpenAI Images"
     raise RuntimeError("OpenAI image response missing b64_json/url")
@@ -462,10 +470,10 @@ def upload_to_youtube(video_path, storyboard):
     creds = Credentials(
         token=None,
         refresh_token=YT_REFRESH_TOKEN,
-        token_uri="[https://oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)",
+        token_uri=_clean_url("[https://oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)"),
         client_id=YT_CLIENT_ID,
         client_secret=YT_CLIENT_SECRET,
-        scopes=["[https://www.googleapis.com/auth/youtube.upload](https://www.googleapis.com/auth/youtube.upload)"]
+        scopes=[_clean_url("[https://www.googleapis.com/auth/youtube.upload](https://www.googleapis.com/auth/youtube.upload)")]
     )
     youtube = build("youtube", "v3", credentials=creds)
 
