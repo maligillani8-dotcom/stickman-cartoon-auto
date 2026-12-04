@@ -3,6 +3,8 @@ import json
 import math
 import time
 import asyncio
+import urllib.parse
+import urllib.request
 import subprocess
 import tempfile
 import shutil
@@ -17,6 +19,11 @@ from googleapiclient.http import MediaFileUpload
 
 # --- CONFIGURATION ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
+POLLINATIONS_API_KEY = os.environ.get("POLLINATIONS_API_KEY")
+
 YT_CLIENT_ID = os.environ.get("YT_CLIENT_ID")
 YT_CLIENT_SECRET = os.environ.get("YT_CLIENT_SECRET")
 YT_REFRESH_TOKEN = os.environ.get("YT_REFRESH_TOKEN")
@@ -29,7 +36,6 @@ WIDTH, HEIGHT = 1080, 1920  # YouTube Shorts (9:16)
 FPS = 30
 VOICE = "en-US-AndrewNeural"
 IMAGE_GEN_MODEL = "gemini-2.5-flash-image"
-IMAGEN_FALLBACK_MODEL = "imagen-3.0-generate-002"
 HISTORY_FILE = "history.json"
 OUTPUT_MP4 = "final_stickman_short.mp4"
 STORYBOARD_JSON = "storyboard_test.json"
@@ -42,19 +48,47 @@ STYLE_ANCHOR = (
 )
 
 
-# --- 1. GENERATE STORYBOARD + SCENE IMAGE PROMPTS VIA GEMINI ---
-def generate_storyboard():
-    if not GEMINI_API_KEY:
-        raise RuntimeError("Missing GEMINI_API_KEY environment variable.")
+# --- JSON HELPER ---
+def _parse_and_validate_storyboard(raw_text, past_topics):
+    text = (raw_text or "").strip()
+    if not text:
+        raise RuntimeError("Empty response from LLM.")
 
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
 
-    past_topics = []
-    if os.path.exists(HISTORY_FILE):
-        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-            past_topics = json.load(f)
+    data = json.loads(text)
+    if not isinstance(data, dict) or "topic" not in data or "scenes" not in data:
+        raise RuntimeError(f"Unexpected storyboard structure: {data}")
+    if not isinstance(data["scenes"], list) or len(data["scenes"]) == 0:
+        raise RuntimeError("Storyboard has no scenes.")
 
-    prompt = f"""
+    data.setdefault("title", f"{data['topic']} #Shorts")
+    data.setdefault("description", f"{data['topic']}\n#Shorts #Stickman")
+    data.setdefault("tags", ["stickman", "animation", "psychology", "shorts", "storytime"])
+
+    past_topics.append(data["topic"])
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        json.dump(past_topics, f, indent=2)
+
+    return data
+
+
+def _http_post_json(url, payload, headers, timeout=60):
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req_headers = {"Content-Type": "application/json", **headers}
+    req = urllib.request.Request(url, data=data_bytes, headers=req_headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _build_storyboard_prompt(past_topics):
+    return f"""
     Create a viral, punchy 35-45 second Stickman / Cartoon Shorts script about human psychology, money habits, or clever life lessons.
     Avoid these already covered topics: {past_topics[-15:]}
 
@@ -77,37 +111,91 @@ def generate_storyboard():
     Include 5 to 6 scenes total.
     """
 
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config=types.GenerateContentConfig(response_mime_type="application/json"),
-    )
 
-    raw_text = (getattr(response, "text", None) or "").strip()
-    if not raw_text:
-        raise RuntimeError("Gemini returned an empty response.")
+# --- 1. GENERATE STORYBOARD (GEMINI -> GROQ -> OPENROUTER -> OPENAI) ---
+def _try_gemini_storyboard(prompt):
+    if not GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY not set")
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    for attempt in range(1, 3):
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+                config=types.GenerateContentConfig(response_mime_type="application/json"),
+            )
+            return getattr(response, "text", None) or ""
+        except Exception as exc:
+            msg = str(exc)
+            if attempt < 2 and ("503" in msg or "UNAVAILABLE" in msg or "429" in msg):
+                time.sleep(2.0)
+                continue
+            raise
 
-    if raw_text.startswith("```"):
-        lines = raw_text.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        raw_text = "\n".join(lines).strip()
 
-    try:
-        data = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"Invalid JSON from Gemini: {raw_text[:400]}") from exc
+def _try_openai_compatible_storyboard(url, api_key, model, prompt, extra_headers=None):
+    if not api_key:
+        raise RuntimeError(f"API key not set for {model}")
+    headers = {"Authorization": f"Bearer {api_key}", **(extra_headers or {})}
+    payload = {
+        "model": model,
+        "temperature": 0.7,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": "You are a helpful assistant that outputs strictly valid JSON."},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    res = _http_post_json(url, payload, headers, timeout=60)
+    choices = res.get("choices") or []
+    if not choices:
+        raise RuntimeError(f"No choices returned from {model}")
+    return choices[0].get("message", {}).get("content", "")
 
-    if not isinstance(data, dict) or "topic" not in data or "scenes" not in data:
-        raise RuntimeError(f"Unexpected storyboard structure: {data}")
 
-    past_topics.append(data["topic"])
-    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(past_topics, f, indent=2)
+def generate_storyboard():
+    past_topics = []
+    if os.path.exists(HISTORY_FILE):
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            past_topics = json.load(f)
 
-    return data
+    prompt = _build_storyboard_prompt(past_topics)
+
+    providers = [
+        ("Gemini", lambda: _try_gemini_storyboard(prompt)),
+        ("Groq", lambda: _try_openai_compatible_storyboard(
+            "[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)",
+            GROQ_API_KEY,
+            "llama-3.3-70b-versatile",
+            prompt,
+        )),
+        ("OpenRouter", lambda: _try_openai_compatible_storyboard(
+            "[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)",
+            OPENROUTER_API_KEY,
+            "openrouter/free",
+            prompt,
+            extra_headers={"HTTP-Referer": "[https://github.com](https://github.com)", "X-Title": "Stickman Auto"},
+        )),
+        ("OpenAI", lambda: _try_openai_compatible_storyboard(
+            "[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)",
+            OPENAI_API_KEY,
+            "gpt-4o-mini",
+            prompt,
+        )),
+    ]
+
+    errors = []
+    for name, fn in providers:
+        try:
+            raw_text = fn()
+            data = _parse_and_validate_storyboard(raw_text, past_topics)
+            print(f"    Storyboard generated via {name}")
+            return data
+        except Exception as exc:
+            print(f"    [Storyboard {name} skipped] {exc}")
+            errors.append(f"{name}: {exc}")
+
+    raise RuntimeError("All storyboard providers failed: " + " | ".join(errors))
 
 
 # --- 2. GENERATE AUDIO PER SCENE (WITH FALLBACKS) ---
@@ -185,7 +273,14 @@ async def synthesize_scene_audio(text, out_mp3):
     return duration
 
 
-# --- 3. GENERATE SCENE ILLUSTRATION (GEMINI IMAGE + IMAGEN + PILLOW FALLBACK) ---
+# --- 3. GENERATE SCENE ILLUSTRATION (GEMINI -> POLLINATIONS -> OPENAI -> PILLOW) ---
+def _save_resized_image_bytes(raw_bytes, out_png):
+    with open(out_png, "wb") as f:
+        f.write(raw_bytes)
+    img = Image.open(out_png).convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+    img.save(out_png)
+
+
 def _fallback_scene_image(scene_text, out_png):
     img = Image.new("RGB", (WIDTH, HEIGHT), (28, 34, 54))
     draw = ImageDraw.Draw(img)
@@ -229,59 +324,84 @@ def _fallback_scene_image(scene_text, out_png):
     img.save(out_png)
 
 
-def _save_resized_image(raw_bytes, out_png):
-    with open(out_png, "wb") as f:
-        f.write(raw_bytes)
-    img = Image.open(out_png).convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-    img.save(out_png)
-
-
-def generate_scene_image(scene, out_png):
+def _try_gemini_image(full_prompt, out_png):
+    if not GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY not set")
     client = genai.Client(api_key=GEMINI_API_KEY)
+    resp = client.models.generate_content(
+        model=IMAGE_GEN_MODEL,
+        contents=full_prompt,
+        config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+    )
+    for cand in (getattr(resp, "candidates", None) or []):
+        content = getattr(cand, "content", None)
+        for part in (getattr(content, "parts", None) or []):
+            inline_data = getattr(part, "inline_data", None)
+            if inline_data and getattr(inline_data, "data", None):
+                _save_resized_image_bytes(inline_data.data, out_png)
+                return IMAGE_GEN_MODEL
+    raise RuntimeError("No image inline_data returned by Gemini")
+
+
+def _try_pollinations_image(full_prompt, out_png, seed=42):
+    encoded_prompt = urllib.parse.quote(full_prompt[:900])
+    url = f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded_prompt}?width={WIDTH}&height={HEIGHT}&seed={seed}&nologo=true"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    if POLLINATIONS_API_KEY:
+        headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        img_bytes = resp.read()
+    if not img_bytes or len(img_bytes) < 2000:
+        raise RuntimeError("Pollinations returned empty or tiny image")
+    _save_resized_image_bytes(img_bytes, out_png)
+    return "Pollinations"
+
+
+def _try_openai_image(full_prompt, out_png):
+    if not OPENAI_API_KEY:
+        raise RuntimeError("OPENAI_API_KEY not set")
+    res = _http_post_json(
+        "[https://api.openai.com/v1/images/generations](https://api.openai.com/v1/images/generations)",
+        {
+            "model": "gpt-image-1",
+            "prompt": full_prompt[:1000],
+            "size": "1024x1536",
+        },
+        {"Authorization": f"Bearer {OPENAI_API_KEY}"},
+        timeout=90,
+    )
+    data = res.get("data") or []
+    if not data:
+        raise RuntimeError("No image data from OpenAI")
+    if data[0].get("b64_json"):
+        import base64
+        _save_resized_image_bytes(base64.b64decode(data[0]["b64_json"]), out_png)
+        return "OpenAI Images"
+    if data[0].get("url"):
+        with urllib.request.urlopen(data[0]["url"], timeout=60) as resp:
+            _save_resized_image_bytes(resp.read(), out_png)
+        return "OpenAI Images"
+    raise RuntimeError("OpenAI image response missing b64_json/url")
+
+
+def generate_scene_image(scene, out_png, scene_idx=0):
     scene_desc = scene.get("image_prompt") or scene.get("narration", "")
     full_prompt = f"{STYLE_ANCHOR} Scene action: {scene_desc}"
 
-    # 1) Primary: generate_content with image model
-    try:
-        resp = client.models.generate_content(
-            model=IMAGE_GEN_MODEL,
-            contents=full_prompt,
-            config=types.GenerateContentConfig(
-                response_modalities=["IMAGE"],
-            ),
-        )
-        candidates = getattr(resp, "candidates", None) or []
-        for cand in candidates:
-            content = getattr(cand, "content", None)
-            for part in (getattr(content, "parts", None) or []):
-                inline_data = getattr(part, "inline_data", None)
-                if inline_data and getattr(inline_data, "data", None):
-                    _save_resized_image(inline_data.data, out_png)
-                    print(f"    Scene image ready via {IMAGE_GEN_MODEL}")
-                    return
-    except Exception as exc:
-        print(f"    [{IMAGE_GEN_MODEL} fallback] {repr(exc)}")
+    image_providers = [
+        ("Gemini Image", lambda: _try_gemini_image(full_prompt, out_png)),
+        ("Pollinations", lambda: _try_pollinations_image(full_prompt, out_png, seed=100 + scene_idx)),
+        ("OpenAI Image", lambda: _try_openai_image(full_prompt, out_png)),
+    ]
 
-    # 2) Secondary: Imagen model fallback
-    try:
-        result = client.models.generate_images(
-            model=IMAGEN_FALLBACK_MODEL,
-            prompt=full_prompt,
-            config=types.GenerateImagesConfig(
-                number_of_images=1,
-                output_mime_type="image/png",
-                aspect_ratio="9:16",
-            ),
-        )
-        generated = getattr(result, "generated_images", None) or []
-        if generated and getattr(generated[0], "image", None):
-            img_bytes = getattr(generated[0].image, "image_bytes", None)
-            if img_bytes:
-                _save_resized_image(img_bytes, out_png)
-                print(f"    Scene image ready via {IMAGEN_FALLBACK_MODEL}")
-                return
-    except Exception as exc:
-        print(f"    [{IMAGEN_FALLBACK_MODEL} fallback] {repr(exc)}")
+    for name, fn in image_providers:
+        try:
+            used = fn()
+            print(f"    Scene image ready via {used}")
+            return
+        except Exception as exc:
+            print(f"    [{name} fallback] {exc}")
 
     _fallback_scene_image(scene_desc, out_png)
     print("    Scene image ready via fallback renderer")
@@ -302,9 +422,8 @@ async def build_video(storyboard, output_mp4):
             duration = audio_dur + 0.35
             total_frames = max(1, int(duration * FPS))
 
-            generate_scene_image(scene, img_path)
+            generate_scene_image(scene, img_path, scene_idx=idx)
 
-            # Subtle dynamic zoom/pan motion per scene + audio
             zoom_expr = "min(zoom+0.0008,1.12)" if idx % 2 == 0 else "if(eq(on,1),1.10,max(zoom-0.0007,1.0))"
             seg_mp4 = os.path.join(tmp_dir, f"seg_{idx}.mp4")
 
