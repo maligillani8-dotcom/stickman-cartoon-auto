@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 import requests
 from PIL import Image, ImageDraw, ImageFont
 
+import rig
+
 ROOT = pathlib.Path(__file__).resolve().parent
 WORK = ROOT / "work"
 OUT = ROOT / "output"
@@ -31,6 +33,10 @@ MOCK = os.getenv("MOCK") == "1"
 NARRATION = os.getenv("NARRATION", "1") == "1"
 VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
 N_SCENES = int(os.getenv("N_SCENES", "6"))
+# MOTION: "rig"   = stickmen drawn by code, real movement (free, recommended)
+#         "ai"    = AI image-to-video clips from Pollinations (credits needed, falls back to still)
+#         "still" = AI still image + zoom (old behaviour)
+MOTION = os.getenv("MOTION", "rig").strip().lower()
 
 COLORS = ["Golden", "Red", "Blue", "Green", "Orange", "Pink", "Purple", "Yellow"]
 
@@ -168,7 +174,12 @@ def validate_story(d: dict) -> dict:
 
 
 def generate_story(color: str, past: list) -> dict:
-    prompt = build_story_prompt(color, past)
+    if MOTION == "rig":
+        prompt = build_rig_prompt(color, past)
+        validate = lambda d: validate_rig(d, color)
+    else:
+        prompt = build_story_prompt(color, past)
+        validate = validate_story
     providers = [("gemini", call_gemini, "GEMINI_API_KEY"),
                  ("groq", call_groq, "GROQ_API_KEY"),
                  ("pollinations", call_pollinations_text, "POLLINATIONS_API_KEY")]
@@ -176,7 +187,7 @@ def generate_story(color: str, past: list) -> dict:
         if not os.getenv(env):
             continue
         try:
-            story = validate_story(extract_json(fn(prompt)))
+            story = validate(extract_json(fn(prompt)))
             print(f"[story] ok via {name}: {story['title']}")
             return story
         except Exception as e:
@@ -244,35 +255,55 @@ def mock_image(idx: int) -> Image.Image:
     return img
 
 
+def fetch_image(full_prompt: str, idx: int) -> Image.Image:
+    raw, last_err = None, None
+    for attempt in range(3):
+        try:
+            raw = gen_pollinations(full_prompt, random.randint(1, 10**6))
+            break
+        except Exception as e:
+            last_err = e
+            print(f"[image {idx}] pollinations attempt {attempt + 1} failed: {e}")
+            time.sleep(6 * (attempt + 1))
+    if raw is None and os.getenv("HF_TOKEN"):
+        try:
+            raw = gen_hf(full_prompt)
+        except Exception as e:
+            last_err = e
+            print(f"[image {idx}] HF fallback failed: {e}")
+    if raw is None:
+        raise RuntimeError(f"image {idx} failed: {last_err}")
+    tmp = WORK / f"raw{idx:02d}.bin"
+    tmp.write_bytes(raw)
+    return Image.open(tmp).convert("RGB")
+
+
 def make_image(prompt: str, color: str, idx: int) -> pathlib.Path:
     path = WORK / f"scene{idx:02d}.png"
     if MOCK:
         img = mock_image(idx)
     else:
-        full = f"{prompt.strip()} {characters(color)} {STYLE}"
-        raw, last_err = None, None
-        for attempt in range(3):
-            try:
-                raw = gen_pollinations(full, random.randint(1, 10**6))
-                break
-            except Exception as e:
-                last_err = e
-                print(f"[image {idx}] pollinations attempt {attempt + 1} failed: {e}")
-                time.sleep(6 * (attempt + 1))
-        if raw is None and os.getenv("HF_TOKEN"):
-            try:
-                raw = gen_hf(full)
-            except Exception as e:
-                last_err = e
-                print(f"[image {idx}] HF fallback failed: {e}")
-        if raw is None:
-            raise RuntimeError(f"image {idx} failed: {last_err}")
-        tmp = WORK / f"raw{idx:02d}.bin"
-        tmp.write_bytes(raw)
-        img = Image.open(tmp).convert("RGB")
+        img = fetch_image(f"{prompt.strip()} {characters(color)} {STYLE}", idx)
     fit_cover(img, 1620, 2880).save(path)  # 1.5x for smooth zoom
     time.sleep(2)
     return path
+
+
+BG_STYLE = ("funny 2D cartoon illustration, vertical 9:16 composition, bold clean outlines, "
+            "bright saturated colors, detailed colorful background, no text, no letters, no watermark")
+
+
+def make_background(prompt: str, idx: int, ground: float) -> Image.Image:
+    """Empty AI background (no characters) as RGBA, size of the rig frame."""
+    if MOCK:
+        img = Image.new("RGB", (rig.FW, rig.FH), (135, 206, 235))
+        ImageDraw.Draw(img).rectangle((0, int(ground * rig.FH), rig.FW, rig.FH), fill=(237, 201, 120))
+    else:
+        full = (f"{prompt.strip()}. Empty scene, no characters, no people, no animals, "
+                f"wide flat open ground across the lower part of the picture. {BG_STYLE}")
+        img = fit_cover(fetch_image(full, idx), rig.FW, rig.FH)
+        time.sleep(2)
+    return img.convert("RGBA")
 
 
 # ----------------------------------------------------------------- captions
@@ -305,7 +336,7 @@ def caption_png(text: str, idx: int) -> pathlib.Path:
                 lines.append(cur)
                 cur = word
         lines.append(cur)
-        y = 1250
+        y = 260  # top area: keeps captions off the characters
         for line in lines:
             d.text((W / 2, y), line, font=font, fill=(255, 235, 59), anchor="ma",
                    stroke_width=10, stroke_fill="black")
@@ -363,6 +394,156 @@ def join_segments(segs, final: pathlib.Path):
         joined.replace(final)
 
 
+# ----------------------------------------------------------------- MODE rig (code-drawn, real movement)
+def build_rig_prompt(color: str, past: list) -> str:
+    acts = ", ".join(rig.ACTIONS)
+    moods = ", ".join(rig.MOODS)
+    return f"""You direct funny, family-friendly stickman cartoon YouTube Shorts. The stickmen are drawn and animated by a program, you only direct them.
+Characters: "color" = {color} Stickman, "black" = Black Stickman. Playful rivals who prank or outsmart each other.
+Write ONE new story with exactly {N_SCENES} scenes: setup -> escalation -> funny twist/payoff.
+Ideas already used (do NOT repeat): {past}
+
+Every scene has:
+- "background": English description of an EMPTY place (no people, no characters), e.g. "sunny desert with a wooden hut, flat sandy ground".
+- "ground": 0.72-0.88 = where the floor is in the picture (0 = top, 1 = bottom). Use 0.82 unless the background is different.
+- "caption": max 7 words, punchy on-screen text.
+- "narration": one short playful sentence read aloud, max 14 words.
+- "actors": 1 or 2 actors, each: {{"who": "color" or "black", "action": one of [{acts}], "from_x": 0.15-0.85, "to_x": 0.15-0.85, "facing": "left" or "right", "mood": one of [{moods}]}}
+Rules for actors:
+- from_x / to_x = horizontal position (0 = left edge, 1 = right edge). Only walk/run/sneak move from from_x to to_x; every other action stays at from_x.
+- Two actors in one scene must be at least 0.3 apart and should face each other unless one sneaks up.
+- "sit" = sits on a chair that is drawn automatically (drinks a juice), "dig" = digs with a shovel, "fall" = falls on the back, "laugh" = laughs, "surprised" = jumps back in shock.
+- No violence, weapons or blood. Cartoon slapstick only.
+
+Return ONLY valid JSON, nothing else:
+{{"title": "short funny hook", "description": "1-2 sentences", "scenes": [{{"background": "...", "ground": 0.82, "caption": "...", "narration": "...", "actors": [{{"who": "color", "action": "walk", "from_x": 0.2, "to_x": 0.5, "facing": "right", "mood": "happy"}}]}}]}}"""
+
+
+def validate_rig(d: dict, color: str) -> dict:
+    scenes = []
+    for s in d.get("scenes", []):
+        acts = []
+        for a in list(s.get("actors", []))[:2]:
+            who = "black" if str(a.get("who", "")).lower().startswith("black") else "color"
+            action = a.get("action", "idle")
+            action = action if action in rig.ACTIONS else "idle"
+            default_x = 0.3 if not acts else 0.7
+            x0 = min(0.85, max(0.15, float(a.get("from_x", default_x))))
+            x1 = min(0.85, max(0.15, float(a.get("to_x", x0))))
+            if action not in rig.LOCOMOTION:
+                x1 = x0
+            facing = 1 if str(a.get("facing", "right")).lower() == "right" else -1
+            if action in rig.LOCOMOTION and abs(x1 - x0) > 0.03:
+                facing = 1 if x1 > x0 else -1
+            mood = a.get("mood") if a.get("mood") in rig.MOODS else None
+            acts.append({"spec": rig.make_spec(who, color), "action": action,
+                         "x0": x0, "x1": x1, "facing": facing, "mood": mood})
+        if len(acts) == 2 and not any(a["action"] in rig.LOCOMOTION for a in acts):
+            left, right = sorted(acts, key=lambda a: a["x0"])
+            left["facing"], right["facing"] = 1, -1
+        for a in acts:  # a fall goes backwards: keep the lying body inside the frame
+            if a["action"] == "fall":
+                a["x0"] = a["x1"] = max(a["x0"], 0.62) if a["facing"] == 1 else min(a["x0"], 0.38)
+        bg = str(s.get("background", "")).strip()
+        if not acts or not bg:
+            continue
+        caption = str(s.get("caption", "")).strip()
+        scenes.append({"background": bg,
+                       "ground": min(0.9, max(0.7, float(s.get("ground", 0.82)))),
+                       "caption": caption,
+                       "narration": str(s.get("narration") or caption).strip(),
+                       "actors": acts})
+    if len(scenes) < 3:
+        raise ValueError("story has too few usable scenes")
+    return {"title": str(d.get("title", "Stickman Fun")).strip(),
+            "description": str(d.get("description", "")).strip(),
+            "scenes": scenes[:N_SCENES]}
+
+
+def mock_rig_story(color: str) -> dict:
+    A = lambda who, action, x0, x1=None, facing="right", mood=None: {
+        "who": who, "action": action, "from_x": x0, "to_x": x1 if x1 is not None else x0,
+        "facing": facing, "mood": mood}
+    raw = {"title": "Desert Prank", "description": "Mock test video.", "scenes": [
+        {"background": "desert", "caption": "Black chills in the sun", "narration": "x",
+         "actors": [A("black", "sit", 0.7, facing="left"), A("color", "walk", 0.1, 0.4)]},
+        {"background": "desert", "caption": f"{color} digs a trap", "narration": "x",
+         "actors": [A("color", "dig", 0.3), A("black", "sit", 0.72, facing="left")]},
+        {"background": "desert", "caption": "Sneaky...", "narration": "x",
+         "actors": [A("color", "sneak", 0.15, 0.55), A("black", "wave", 0.75, facing="left")]},
+        {"background": "desert", "caption": "Black laughs", "narration": "x",
+         "actors": [A("black", "laugh", 0.7, facing="left"), A("color", "angry", 0.3)]},
+        {"background": "desert", "caption": "Oops!", "narration": "x",
+         "actors": [A("color", "fall", 0.65), A("black", "surprised", 0.25)]},
+        {"background": "desert", "caption": "Karma wins", "narration": "x",
+         "actors": [A("black", "jump", 0.3), A("color", "cry", 0.7, facing="left")]},
+    ]}
+    return validate_rig(raw, color)
+
+
+def render_rig_segment(bg, actors, ground, cap, voice, dur, out):
+    fc = (f"[0:v]scale={W}:{H}:flags=lanczos,format=yuv420p[bg];"
+          "[bg][1:v]overlay=0:0:format=auto,format=yuv420p[v];"
+          "[2:a]aresample=44100,aformat=channel_layouts=stereo,apad[a]")
+    cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{rig.FW}x{rig.FH}",
+           "-r", str(FPS), "-i", "pipe:0", "-i", str(cap)]
+    cmd += ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+    cmd += ["-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-t", f"{dur:.2f}",
+            "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-c:a", "aac", "-b:a", "160k", "-ar", "44100", str(out)]
+    log_path = WORK / "ffmpeg_rig.log"
+    with open(log_path, "wb") as log:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=log, stderr=log)
+        try:
+            rig.render_scene(bg, actors, ground, dur, FPS, p.stdin.write)
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        rc = p.wait()
+    if rc != 0:
+        raise RuntimeError("ffmpeg (rig) failed:\n" + log_path.read_text(errors="ignore")[-1500:])
+
+
+# ----------------------------------------------------------------- MODE ai (image-to-video / text-to-video clips)
+def gen_ai_clip(prompt: str, color: str, idx: int):
+    key = os.getenv("POLLINATIONS_API_KEY")
+    full = (f"{prompt.strip()} {characters(color)} {STYLE} "
+            "Smooth cartoon animation: the stickmen move and act out the scene, static camera.")
+    path = WORK / f"clip{idx:02d}.mp4"
+    for attempt in range(2):
+        try:
+            r = requests.get(
+                "https://gen.pollinations.ai/video/" + urllib.parse.quote(full[:900], safe=""),
+                params={"model": os.getenv("POLLINATIONS_VIDEO_MODEL", "seedance"),
+                        "duration": int(os.getenv("AI_CLIP_SECONDS", "5")),
+                        "aspectRatio": "9:16", "audio": "false"},
+                headers={"Authorization": f"Bearer {key}"} if key else {},
+                timeout=900)
+            check(r)
+            if "video" not in r.headers.get("content-type", "") and r.content[:4] != b"\x00\x00\x00\x18" and b"ftyp" not in r.content[:16]:
+                raise RuntimeError("response is not a video")
+            path.write_bytes(r.content)
+            return path
+        except Exception as e:
+            print(f"[clip {idx}] AI video attempt {attempt + 1} failed: {e}")
+            time.sleep(10)
+    return None
+
+
+def render_video_segment(clip, cap, voice, dur, clip_len, out):
+    pad = max(0.0, dur - clip_len)
+    fc = (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},"
+          f"tpad=stop_mode=clone:stop_duration={pad:.2f},format=yuv420p[bg];"
+          "[bg][1:v]overlay=0:0:format=auto,format=yuv420p[v];"
+          "[2:a]aresample=44100,aformat=channel_layouts=stereo,apad[a]")
+    cmd = ["ffmpeg", "-y", "-i", str(clip), "-i", str(cap)]
+    cmd += ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+    cmd += ["-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-t", f"{dur:.2f}",
+            "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            "-c:a", "aac", "-b:a", "160k", "-ar", "44100", str(out)]
+    run(cmd)
+
+
 # ----------------------------------------------------------------- upload
 def maybe_upload(video: pathlib.Path, meta: dict):
     need = ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"]
@@ -383,17 +564,35 @@ def main():
     color = pick_color(hist)
     print(f"[start] {color} Stickman vs Black Stickman  (mock={MOCK})")
 
-    story = mock_story(color) if MOCK else generate_story(color, past_titles(hist))
+    if MOCK:
+        story = mock_rig_story(color) if MOTION == "rig" else mock_story(color)
+    else:
+        story = generate_story(color, past_titles(hist))
 
     segs = []
     for i, sc in enumerate(story["scenes"], 1):
-        print(f"[scene {i}/{len(story['scenes'])}] {sc['caption']}")
-        img = make_image(sc["image_prompt"], color, i)
+        print(f"[scene {i}/{len(story['scenes'])}] ({MOTION}) {sc['caption']}")
         cap = caption_png(sc["caption"], i)
         voice = make_voice(sc["narration"], i)
-        dur = max(3.0, audio_len(voice) + 0.5) if voice else 3.5
+        vlen = audio_len(voice) + 0.5 if voice else 0.0
         seg = WORK / f"seg{i:02d}.mp4"
-        render_segment(img, cap, voice, dur, seg)
+
+        if MOTION == "rig":
+            bg = make_background(sc["background"], i, sc["ground"])
+            dur = max(4.0, vlen)
+            render_rig_segment(bg, sc["actors"], sc["ground"], cap, voice, dur, seg)
+        else:
+            clip = None
+            if MOTION == "ai" and not MOCK:
+                clip = gen_ai_clip(sc["image_prompt"], color, i)
+            if clip:
+                clen = audio_len(clip)
+                render_video_segment(clip, cap, voice, max(clen, vlen), clen, seg)
+            else:
+                if MOTION == "ai":
+                    print(f"[scene {i}] AI clip unavailable -> using still image fallback")
+                img = make_image(sc["image_prompt"], color, i)
+                render_segment(img, cap, voice, max(3.5, vlen), seg)
         segs.append(seg)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
