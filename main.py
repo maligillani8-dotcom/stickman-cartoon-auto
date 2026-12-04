@@ -5,7 +5,6 @@ import asyncio
 import subprocess
 import tempfile
 import shutil
-from datetime import datetime
 from PIL import Image, ImageDraw, ImageFont
 import edge_tts
 from google import genai
@@ -20,16 +19,24 @@ YT_CLIENT_ID = os.environ.get("YT_CLIENT_ID")
 YT_CLIENT_SECRET = os.environ.get("YT_CLIENT_SECRET")
 YT_REFRESH_TOKEN = os.environ.get("YT_REFRESH_TOKEN")
 
+# Jab sirf test karna ho to False rakhein; live upload ke liye True kar dein
+ENABLE_YOUTUBE_UPLOAD = False
+PRIVACY_STATUS = "private"  # "private" | "unlisted" | "public"
+
 WIDTH, HEIGHT = 1080, 1920  # YouTube Shorts (9:16)
 FPS = 30
-VOICE = "en-US-ChristopherNeural"  # Engaging storytelling male voice
+VOICE = "en-US-ChristopherNeural"
 HISTORY_FILE = "history.json"
+OUTPUT_MP4 = "final_stickman_short.mp4"
 
 
 # --- 1. GENERATE STORYBOARD VIA GEMINI ---
 def generate_storyboard():
+    if not GEMINI_API_KEY:
+        raise RuntimeError("Missing GEMINI_API_KEY environment variable.")
+
     client = genai.Client(api_key=GEMINI_API_KEY)
-    
+
     past_topics = []
     if os.path.exists(HISTORY_FILE):
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
@@ -82,7 +89,7 @@ def get_audio_duration(filepath):
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1", filepath
     ]
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
     return float(result.stdout.strip())
 
 
@@ -123,28 +130,23 @@ def draw_wrapped_text(draw, text, font, max_width, center_x, start_y, fill=(20, 
         y += (bbox[3] - bbox[1]) + 14
 
 
-def render_stickman_frame(frame_idx, total_frames, scene):
-    # Clean off-white paper canvas
+def render_stickman_frame(frame_idx, scene):
     img = Image.new("RGB", (WIDTH, HEIGHT), (248, 249, 252))
     draw = ImageDraw.Draw(img)
 
-    # Subtle grid background
     for gx in range(0, WIDTH, 90):
         draw.line([(gx, 0), (gx, HEIGHT)], fill=(235, 238, 245), width=2)
     for gy in range(0, HEIGHT, 90):
         draw.line([(0, gy), (WIDTH, gy)], fill=(235, 238, 245), width=2)
 
-    # Top Keyword Badge Card
     badge = scene.get("badge_text", "").upper()
     if badge:
         draw.rounded_rectangle([140, 240, WIDTH - 140, 380], radius=30, fill=(255, 224, 71), outline=(20, 20, 20), width=6)
         draw_wrapped_text(draw, badge, FONT_BADGE, WIDTH - 320, WIDTH // 2, 275, fill=(20, 20, 20))
 
-    # Ground line
     ground_y = 1280
     draw.line([(120, ground_y), (WIDTH - 120, ground_y)], fill=(40, 40, 40), width=8)
 
-    # Smooth breathing / bounce motion
     t = frame_idx / FPS
     bob = int(math.sin(t * 6) * 10)
     cx = WIDTH // 2
@@ -155,14 +157,10 @@ def render_stickman_frame(frame_idx, total_frames, scene):
     stroke = 16
     ink = (25, 28, 36)
 
-    # Legs
     draw.line([(cx, hip_y), (cx - 75, ground_y)], fill=ink, width=stroke)
     draw.line([(cx, hip_y), (cx + 75, ground_y)], fill=ink, width=stroke)
-
-    # Torso
     draw.line([(cx, neck_y), (cx, hip_y)], fill=ink, width=stroke)
 
-    # Arms based on Pose
     pose = scene.get("pose", "idle")
     shoulder_y = neck_y + 45
     wave = int(math.sin(t * 10) * 20)
@@ -179,17 +177,15 @@ def render_stickman_frame(frame_idx, total_frames, scene):
     elif pose == "shocked":
         draw.line([(cx, shoulder_y), (cx - 135, head_cy + 10)], fill=ink, width=stroke)
         draw.line([(cx, shoulder_y), (cx + 135, head_cy + 10)], fill=ink, width=stroke)
-    else:  # idle / explaining
+    else:
         draw.line([(cx, shoulder_y), (cx - 120, shoulder_y + 90 + wave)], fill=ink, width=stroke)
         draw.line([(cx, shoulder_y), (cx + 120, shoulder_y + 90 - wave)], fill=ink, width=stroke)
 
-    # Head Circle
     draw.ellipse(
         [cx - head_r, head_cy - head_r, cx + head_r, head_cy + head_r],
         fill=(255, 255, 255), outline=ink, width=stroke
     )
 
-    # Eyes (blink every ~3 seconds)
     is_blinking = (frame_idx % 90) in (0, 1, 2)
     eye_y = head_cy - 15
     if is_blinking:
@@ -199,7 +195,6 @@ def render_stickman_frame(frame_idx, total_frames, scene):
         draw.ellipse([cx - 42, eye_y - 10, cx - 22, eye_y + 10], fill=ink)
         draw.ellipse([cx + 22, eye_y - 10, cx + 42, eye_y + 10], fill=ink)
 
-    # Eyebrows based on emotion
     emotion = scene.get("emotion", "neutral")
     if emotion == "angry":
         draw.line([(cx - 50, eye_y - 28), (cx - 18, eye_y - 16)], fill=ink, width=7)
@@ -208,7 +203,6 @@ def render_stickman_frame(frame_idx, total_frames, scene):
         draw.arc([cx - 50, eye_y - 36, cx - 16, eye_y - 16], 180, 360, fill=ink, width=6)
         draw.arc([cx + 16, eye_y - 36, cx + 50, eye_y - 16], 180, 360, fill=ink, width=6)
 
-    # Talking Mouth (lip-sync oscillation)
     mouth_y = head_cy + 35
     talk_open = abs(math.sin(t * 18)) > 0.45
     if emotion == "shocked":
@@ -218,7 +212,6 @@ def render_stickman_frame(frame_idx, total_frames, scene):
     else:
         draw.arc([cx - 28, mouth_y - 10, cx + 28, mouth_y + 15], 0, 180, fill=ink, width=8)
 
-    # Subtitle Box at Bottom
     draw.rounded_rectangle([80, 1380, WIDTH - 80, 1660], radius=28, fill=(255, 255, 255), outline=(210, 215, 225), width=4)
     draw_wrapped_text(draw, scene["narration"], FONT_SUB, WIDTH - 220, WIDTH // 2, 1425, fill=(30, 35, 45))
 
@@ -241,7 +234,7 @@ async def build_video(storyboard, output_mp4):
             total_frames = max(1, int(duration * FPS))
 
             for f_i in range(total_frames):
-                frame_img = render_stickman_frame(f_i, total_frames, scene)
+                frame_img = render_stickman_frame(f_i, scene)
                 frame_img.save(os.path.join(frames_dir, f"frame_{f_i:05d}.png"))
 
             seg_mp4 = os.path.join(tmp_dir, f"seg_{idx}.mp4")
@@ -254,7 +247,6 @@ async def build_video(storyboard, output_mp4):
             ], check=True)
             segment_files.append(seg_mp4)
 
-        # Concatenate all scenes
         concat_txt = os.path.join(tmp_dir, "concat.txt")
         with open(concat_txt, "w", encoding="utf-8") as f:
             for seg in segment_files:
@@ -286,10 +278,10 @@ def upload_to_youtube(video_path, storyboard):
             "title": storyboard["title"][:100],
             "description": storyboard["description"],
             "tags": storyboard["tags"],
-            "categoryId": "24"  # Entertainment
+            "categoryId": "24"
         },
         "status": {
-            "privacyStatus": "public",
+            "privacyStatus": PRIVACY_STATUS,
             "selfDeclaredMadeForKids": False
         }
     }
@@ -297,20 +289,24 @@ def upload_to_youtube(video_path, storyboard):
     media = MediaFileUpload(video_path, chunksize=-1, resumable=True, mimetype="video/mp4")
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
     response = request.execute()
-    print(f"Uploaded successfully! Video ID: {response['id']}")
+    print(f"Uploaded successfully! Video ID: {response['id']} ({PRIVACY_STATUS})")
 
 
 async def main():
     print("1. Generating stickman storyboard...")
     storyboard = generate_storyboard()
     print(f"Topic: {storyboard['topic']}")
+    with open("storyboard_test.json", "w", encoding="utf-8") as f:
+        json.dump(storyboard, f, indent=2, ensure_ascii=False)
 
-    output_mp4 = "final_stickman_short.mp4"
     print("2. Rendering stickman animation & audio...")
-    await build_video(storyboard, output_mp4)
+    await build_video(storyboard, OUTPUT_MP4)
 
-    print("3. Uploading to YouTube...")
-    upload_to_youtube(output_mp4, storyboard)
+    if ENABLE_YOUTUBE_UPLOAD:
+        print("3. Uploading to YouTube...")
+        upload_to_youtube(OUTPUT_MP4, storyboard)
+    else:
+        print("3. Skipping YouTube upload (ENABLE_YOUTUBE_UPLOAD=False). Test video ready.")
 
 
 if __name__ == "__main__":
