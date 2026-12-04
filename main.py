@@ -32,11 +32,18 @@ W, H, FPS = 1080, 1920, 30
 MOCK = os.getenv("MOCK") == "1"
 NARRATION = os.getenv("NARRATION", "1") == "1"
 VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
-N_SCENES = int(os.getenv("N_SCENES", "6"))
 # MOTION: "rig"   = stickmen drawn by code, real movement (free, recommended)
 #         "ai"    = AI image-to-video clips from Pollinations (credits needed, falls back to still)
 #         "still" = AI still image + zoom (old behaviour)
 MOTION = os.getenv("MOTION", "rig").strip().lower()
+N_SCENES = int(os.getenv("N_SCENES") or (4 if MOTION == "ai" else 6))
+CAPTIONS = (os.getenv("CAPTIONS") or ("0" if MOTION == "ai" else "1")) == "1"
+# --- settings for MOTION=ai (cinematic AI video with its own voice, like Veo clips)
+AI_VIDEO_MODEL = os.getenv("POLLINATIONS_VIDEO_MODEL", "veo")
+AI_IMAGE_MODEL = os.getenv("AI_IMAGE_MODEL", "gptimage")
+AI_CLIP_SECONDS = int(os.getenv("AI_CLIP_SECONDS") or 6)
+AI_I2V = os.getenv("AI_I2V", "1") == "1"            # first make a still, then animate it
+DIALOGUE_LANG = os.getenv("DIALOGUE_LANG", "Urdu")  # language spoken by the characters
 
 COLORS = ["Golden", "Red", "Blue", "Green", "Orange", "Pink", "Purple", "Yellow"]
 
@@ -45,6 +52,18 @@ STYLE = (
     "bright saturated colors, detailed colorful background, expressive faces, "
     "no text, no letters, no watermark"
 )
+
+
+CAST = {
+    "golden": ("Golden Stickman: a poor, kind stickman with a very large round white head, big expressive cartoon eyes, "
+               "round glasses, a ragged yellow patched shirt, torn yellow trousers and worn brown shoes"),
+    "black": ("Black Stickman: a rich, arrogant stickman with a very large round white head, big expressive cartoon eyes, "
+              "a black designer outfit, a gold chain necklace and cream sneakers"),
+}
+CAST_TEXT = CAST["golden"] + ". " + CAST["black"] + "."
+STYLE_CINE = ("2D cartoon stickman characters with thick clean black outlines and flat cel shading, standing in a "
+              "realistic photographic background with shallow depth of field and cinematic lighting, vertical 9:16, "
+              "no text, no subtitles")
 
 
 def characters(color: str) -> str:
@@ -101,6 +120,8 @@ def past_titles(hist: list) -> list:
 
 
 def pick_color(hist: list) -> str:
+    if MOTION == "ai":
+        return "Golden"
     last = hist[-1].get("rival") if hist and isinstance(hist[-1], dict) else None
     return random.choice([c for c in COLORS if c != last])
 
@@ -215,7 +236,10 @@ def validate_story(d: dict) -> dict:
 
 
 def generate_story(color: str, past: list) -> dict:
-    if MOTION == "rig":
+    if MOTION == "ai":
+        prompt = build_ai_prompt(past)
+        validate = validate_ai
+    elif MOTION == "rig":
         prompt = build_rig_prompt(color, past)
         validate = lambda d: validate_rig(d, color)
     else:
@@ -251,11 +275,11 @@ def fit_cover(img: Image.Image, w: int, h: int) -> Image.Image:
     return img.crop((left, top, left + w, top + h))
 
 
-def gen_pollinations(prompt: str, seed: int) -> bytes:
+def gen_pollinations(prompt: str, seed: int, model: str = None) -> bytes:
     key = os.getenv("POLLINATIONS_API_KEY")
     r = requests.get(
         "https://gen.pollinations.ai/image/" + urllib.parse.quote(prompt, safe=""),
-        params={"model": os.getenv("POLLINATIONS_MODEL", "flux"),
+        params={"model": model or os.getenv("POLLINATIONS_MODEL", "flux"),
                 "width": 720, "height": 1280, "seed": seed, "nologo": "true"},
         headers={"Authorization": f"Bearer {key}"} if key else {},
         timeout=240,
@@ -320,12 +344,14 @@ def fetch_image(full_prompt: str, idx: int) -> Image.Image:
     return Image.open(tmp).convert("RGB")
 
 
-def make_image(prompt: str, color: str, idx: int) -> pathlib.Path:
+def make_image(prompt: str, color: str, idx: int, cine: bool = False) -> pathlib.Path:
     path = WORK / f"scene{idx:02d}.png"
     if MOCK:
         img = mock_image(idx)
     else:
-        img = fetch_image(f"{prompt.strip()} {characters(color)} {STYLE}", idx)
+        full = (f"{prompt.strip()} {CAST_TEXT} {STYLE_CINE}" if cine
+                else f"{prompt.strip()} {characters(color)} {STYLE}")
+        img = fetch_image(full, idx)
     fit_cover(img, 1620, 2880).save(path)  # 1.5x for smooth zoom
     time.sleep(2)
     return path
@@ -546,42 +572,108 @@ def render_rig_segment(bg, actors, ground, cap, voice, dur, out):
         raise RuntimeError("ffmpeg (rig) failed:\n" + log_path.read_text(errors="ignore")[-1500:])
 
 
-# ----------------------------------------------------------------- MODE ai (image-to-video / text-to-video clips)
-def gen_ai_clip(prompt: str, color: str, idx: int):
+# ----------------------------------------------------------------- MODE ai (cinematic AI video + dialogue)
+def build_ai_prompt(past: list) -> str:
+    return f"""You write short, funny and emotional stickman cartoon YouTube Shorts (rich vs poor, karma, kindness, clever comebacks).
+Cast (fixed): "golden" = Golden Stickman, poor, kind, wears glasses and a ragged yellow shirt.
+              "black"  = Black Stickman, rich, a bit arrogant, black designer outfit and a gold chain.
+Write ONE new story with exactly {N_SCENES} scenes. Each scene is ONE continuous shot of about {AI_CLIP_SECONDS} seconds with short spoken dialogue (2-3 short lines in total).
+Ideas already used (do NOT repeat): {past}
+
+Each scene has:
+- "setting": a real-world photographic place (e.g. luxury shopping street with a golden Rolls-Royce, tea stall, bus stop, school gate)
+- "shot": camera framing, e.g. "close-up of both faces" or "wide shot, both characters full body"
+- "action": what happens visually, 1-2 sentences (positions, gestures, facial expressions)
+- "dialogue": list of {{"who": "golden" or "black", "line": "..."}}  spoken in {DIALOGUE_LANG}, max 10 words per line
+No violence, weapons, abuse or hate. The ending must carry a positive moral.
+
+Return ONLY valid JSON, nothing else:
+{{"title": "short hook", "description": "1-2 sentences", "scenes": [{{"setting": "...", "shot": "...", "action": "...", "dialogue": [{{"who": "black", "line": "..."}}]}}]}}"""
+
+
+def validate_ai(d: dict) -> dict:
+    scenes = []
+    for s in d.get("scenes", []):
+        setting, action = str(s.get("setting", "")).strip(), str(s.get("action", "")).strip()
+        shot = str(s.get("shot", "medium shot")).strip()
+        lines, spoken = [], []
+        for x in list(s.get("dialogue", []))[:4]:
+            who = "Black Stickman" if str(x.get("who", "")).lower().startswith("black") else "Golden Stickman"
+            line = str(x.get("line", "")).strip()
+            if line:
+                lines.append(f'{who} says: "{line}"')
+                spoken.append(line)
+        if not setting or not action:
+            continue
+        scenes.append({
+            "image_prompt": f"{shot}. {setting}. {action}",
+            "video_prompt": (f"{shot}. {setting}. {action}. Dialogue spoken aloud in {DIALOGUE_LANG} "
+                             f"with lip-sync: {' '.join(lines)}"),
+            "caption": "", "narration": " ".join(spoken)})
+    if len(scenes) < 2:
+        raise ValueError("story has too few usable scenes")
+    return {"title": str(d.get("title", "Golden vs Black Stickman")).strip(),
+            "description": str(d.get("description", "")).strip(), "scenes": scenes[:N_SCENES]}
+
+
+def has_audio(path) -> bool:
+    out = run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+               "stream=codec_type", "-of", "csv=p=0", str(path)])
+    return "audio" in out
+
+
+def gen_ai_clip(sc: dict, idx: int):
+    """still -> (optional) image-to-video with sound; falls back to text-to-video. Returns mp4 path or None."""
     key = os.getenv("POLLINATIONS_API_KEY")
-    full = (f"{prompt.strip()} {characters(color)} {STYLE} "
-            "Smooth cartoon animation: the stickmen move and act out the scene, static camera.")
-    path = WORK / f"clip{idx:02d}.mp4"
-    for attempt in range(2):
+    seed = random.randint(1, 10**6)
+    still_prompt = f"{sc['image_prompt']}. {CAST_TEXT} {STYLE_CINE}"
+    vid_prompt = (f"{sc['video_prompt']}. {CAST_TEXT} {STYLE_CINE}. "
+                  "Smooth natural animation, the characters talk with lip-sync, slow camera.")[:1500]
+    attempts = []
+    if AI_I2V:
         try:
-            r = requests.get(
-                "https://gen.pollinations.ai/video/" + urllib.parse.quote(full[:900], safe=""),
-                params={"model": os.getenv("POLLINATIONS_VIDEO_MODEL", "seedance"),
-                        "duration": int(os.getenv("AI_CLIP_SECONDS", "5")),
-                        "aspectRatio": "9:16", "audio": "false"},
-                headers={"Authorization": f"Bearer {key}"} if key else {},
-                timeout=900)
+            raw = gen_pollinations(still_prompt, seed, AI_IMAGE_MODEL)
+            (WORK / f"still{idx:02d}.png").write_bytes(raw)
+            q = {"model": AI_IMAGE_MODEL, "width": 720, "height": 1280, "seed": seed, "nologo": "true"}
+            if key and key.startswith("pk_"):
+                q["key"] = key
+            attempts.append(("i2v", "https://gen.pollinations.ai/image/" + urllib.parse.quote(still_prompt, safe="")
+                             + "?" + urllib.parse.urlencode(q)))
+        except Exception as e:
+            print(f"[clip {idx}] still for image-to-video failed ({e}); trying text-to-video")
+    attempts.append(("t2v", None))
+    path = WORK / f"clip{idx:02d}.mp4"
+    for mode, img_url in attempts:
+        params = {"model": AI_VIDEO_MODEL, "duration": AI_CLIP_SECONDS, "aspectRatio": "9:16", "audio": "true"}
+        if img_url:
+            params["image"] = img_url
+        try:
+            r = requests.get("https://gen.pollinations.ai/video/" + urllib.parse.quote(vid_prompt, safe=""),
+                             params=params, headers={"Authorization": f"Bearer {key}"} if key else {}, timeout=900)
             check(r)
-            if "video" not in r.headers.get("content-type", "") and r.content[:4] != b"\x00\x00\x00\x18" and b"ftyp" not in r.content[:16]:
+            if "video" not in r.headers.get("content-type", "") and b"ftyp" not in r.content[:32]:
                 raise RuntimeError("response is not a video")
             path.write_bytes(r.content)
+            print(f"[clip {idx}] ok via {mode} ({AI_VIDEO_MODEL}), audio={has_audio(path)}")
             return path
         except Exception as e:
-            print(f"[clip {idx}] AI video attempt {attempt + 1} failed: {e}")
-            time.sleep(10)
+            print(f"[clip {idx}] {mode} failed: {str(e)[:250]}")
+            time.sleep(8)
     return None
 
 
-def render_video_segment(clip, cap, voice, dur, clip_len, out):
+def render_video_segment(clip, cap, voice, dur, clip_len, out, own_audio=False):
     pad = max(0.0, dur - clip_len)
+    audio_src = "[0:a]" if own_audio else "[2:a]"
     fc = (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},"
           f"tpad=stop_mode=clone:stop_duration={pad:.2f},format=yuv420p[bg];"
           "[bg][1:v]overlay=0:0:format=auto,format=yuv420p[v];"
-          "[2:a]aresample=44100,aformat=channel_layouts=stereo,apad[a]")
+          f"{audio_src}aresample=44100,aformat=channel_layouts=stereo,apad[a]")
     cmd = ["ffmpeg", "-y", "-i", str(clip), "-i", str(cap)]
-    cmd += ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+    if not own_audio:
+        cmd += ["-i", str(voice)] if voice else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
     cmd += ["-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-t", f"{dur:.2f}",
-            "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
             "-c:a", "aac", "-b:a", "160k", "-ar", "44100", str(out)]
     run(cmd)
 
@@ -613,28 +705,32 @@ def main():
 
     segs = []
     for i, sc in enumerate(story["scenes"], 1):
-        print(f"[scene {i}/{len(story['scenes'])}] ({MOTION}) {sc['caption']}")
-        cap = caption_png(sc["caption"], i)
-        voice = make_voice(sc["narration"], i)
-        vlen = audio_len(voice) + 0.5 if voice else 0.0
+        print(f"[scene {i}/{len(story['scenes'])}] ({MOTION}) {sc['caption'] or sc['narration'][:50]}")
+        cap = caption_png(sc["caption"] if CAPTIONS else "", i)
         seg = WORK / f"seg{i:02d}.mp4"
 
         if MOTION == "rig":
+            voice = make_voice(sc["narration"], i)
+            vlen = audio_len(voice) + 0.5 if voice else 0.0
             bg = make_background(sc["background"], i, sc["ground"])
-            dur = max(4.0, vlen)
-            render_rig_segment(bg, sc["actors"], sc["ground"], cap, voice, dur, seg)
-        else:
-            clip = None
-            if MOTION == "ai" and not MOCK:
-                clip = gen_ai_clip(sc["image_prompt"], color, i)
+            render_rig_segment(bg, sc["actors"], sc["ground"], cap, voice, max(4.0, vlen), seg)
+        elif MOTION == "ai":
+            clip = None if MOCK else gen_ai_clip(sc, i)
+            clen = audio_len(clip) if clip else 0.0
+            own_audio = bool(clip) and has_audio(clip)
+            voice = None if own_audio else make_voice(sc["narration"], i)
+            vlen = audio_len(voice) + 0.5 if voice else 0.0
             if clip:
-                clen = audio_len(clip)
-                render_video_segment(clip, cap, voice, max(clen, vlen), clen, seg)
+                render_video_segment(clip, cap, voice, max(clen, vlen), clen, seg, own_audio)
             else:
-                if MOTION == "ai":
-                    print(f"[scene {i}] AI clip unavailable -> using still image fallback")
-                img = make_image(sc["image_prompt"], color, i)
+                print(f"[scene {i}] AI clip unavailable -> still image fallback")
+                img = make_image(sc["image_prompt"], color, i, cine=True)
                 render_segment(img, cap, voice, max(3.5, vlen), seg)
+        else:
+            voice = make_voice(sc["narration"], i)
+            vlen = audio_len(voice) + 0.5 if voice else 0.0
+            img = make_image(sc["image_prompt"], color, i)
+            render_segment(img, cap, voice, max(3.5, vlen), seg)
         segs.append(seg)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
