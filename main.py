@@ -28,12 +28,20 @@ PRIVACY_STATUS = "private"  # "private" | "unlisted" | "public"
 WIDTH, HEIGHT = 1080, 1920  # YouTube Shorts (9:16)
 FPS = 30
 VOICE = "en-US-AndrewNeural"
+IMAGE_MODEL = "imagen-3.0-generate-002"
 HISTORY_FILE = "history.json"
 OUTPUT_MP4 = "final_stickman_short.mp4"
 STORYBOARD_JSON = "storyboard_test.json"
 
+STYLE_ANCHOR = (
+    "2D illustrated comic cartoon style in 9:16 vertical aspect ratio, round white cartoon heads "
+    "with expressive eyes, eyebrows, and mouths, thin black stick limbs, colored t-shirts, "
+    "rich atmospheric background with lighting, funny or ironic visual storytelling, crisp outlines, "
+    "no watermarks, no random text boxes."
+)
 
-# --- 1. GENERATE STORYBOARD VIA GEMINI ---
+
+# --- 1. GENERATE STORYBOARD + SCENE IMAGE PROMPTS VIA GEMINI ---
 def generate_storyboard():
     if not GEMINI_API_KEY:
         raise RuntimeError("Missing GEMINI_API_KEY environment variable.")
@@ -46,8 +54,11 @@ def generate_storyboard():
             past_topics = json.load(f)
 
     prompt = f"""
-    Create a viral, punchy 35-45 second Stickman Animation YouTube Short script about human psychology, money habits, or clever life lessons.
+    Create a viral, punchy 35-45 second Stickman / Cartoon Shorts script about human psychology, money habits, or clever life lessons.
     Avoid these already covered topics: {past_topics[-15:]}
+
+    For EACH scene, write a vivid visual description ("image_prompt") showing characters with round white heads,
+    thin black arms and legs, wearing t-shirts, inside a detailed scene setting that visually illustrates the joke or point.
 
     Return ONLY valid JSON with this exact schema:
     {{
@@ -58,13 +69,11 @@ def generate_storyboard():
       "scenes": [
         {{
           "narration": "1-2 short spoken sentences for this scene.",
-          "pose": "idle | pointing | thinking | celebrating | shocked",
-          "emotion": "neutral | happy | angry | shocked",
-          "badge_text": "2-3 WORD KEY PHRASE"
+          "image_prompt": "Detailed visual action and setting for this scene."
         }}
       ]
     }}
-    Include 5 to 7 scenes total. Keep each narration clear, energetic, and easy to speak aloud.
+    Include 5 to 6 scenes total.
     """
 
     response = client.models.generate_content(
@@ -175,238 +184,93 @@ async def synthesize_scene_audio(text, out_mp3):
     return duration
 
 
-# --- 3. STICKMAN PROCEDURAL FRAME RENDERER ---
-def load_font(size):
-    for path in [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "arialbd.ttf"
-    ]:
-        if os.path.exists(path):
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
-
-
-FONT_BADGE = load_font(56)
-FONT_SUB = load_font(44)
-FONT_PROP = load_font(54)
-
-
-def fit_text_lines(draw, text, font, max_width, max_lines=3):
-    words = text.split()
-    lines, current = [], ""
-    for w in words:
-        test = f"{current} {w}".strip()
-        bbox = draw.textbbox((0, 0), test, font=font)
-        if bbox[2] - bbox[0] <= max_width:
-            current = test
-        else:
-            if current:
-                lines.append(current)
-            current = w
-    if current:
-        lines.append(current)
-
-    if len(lines) > max_lines:
-        lines = lines[:max_lines]
-        lines[-1] = lines[-1].rstrip(".") + "..."
-    return lines
-
-
-def draw_centered_lines(draw, lines, font, center_x, start_y, fill=(20, 20, 20), gap=12):
-    y = start_y
-    for line in lines:
-        bbox = draw.textbbox((0, 0), line, font=font)
-        w = bbox[2] - bbox[0]
-        h = bbox[3] - bbox[1]
-        draw.text((center_x - w // 2, y), line, font=font, fill=fill)
-        y += h + gap
-
-
-def draw_scene_props(draw, pose, emotion, t):
-    pulse = math.sin(t * 7)
-
-    if pose == "thinking":
-        # Floating lightbulb / question mark above right side
-        bx = 780
-        by = 640 + int(pulse * 18)
-        draw.ellipse([bx - 55, by - 55, bx + 55, by + 55], fill=(255, 232, 102), outline=(25, 28, 36), width=6)
-        draw.text((bx - 16, by - 32), "?", font=FONT_PROP, fill=(25, 28, 36))
-
-    elif pose == "celebrating":
-        # Animated sparkles around the stickman
-        sparkles = [
-            (250, 660, int(pulse * 12)),
-            (830, 640, int(-pulse * 12)),
-            (290, 960, int(-pulse * 10)),
-            (790, 950, int(pulse * 10)),
-        ]
-        for sx, sy, dy in sparkles:
-            y_pos = sy + dy
-            draw.line([(sx - 24, y_pos), (sx + 24, y_pos)], fill=(255, 175, 0), width=7)
-            draw.line([(sx, y_pos - 24), (sx, y_pos + 24)], fill=(255, 175, 0), width=7)
-
-    elif pose == "pointing":
-        # Forward arrow showing momentum / direction
-        ax = 790 + int(pulse * 22)
-        ay = 960
-        draw.line([(ax - 70, ay), (ax + 40, ay)], fill=(230, 65, 50), width=12)
-        draw.polygon([(ax + 40, ay - 26), (ax + 85, ay), (ax + 40, ay + 26)], fill=(230, 65, 50))
-
-    elif pose == "shocked" or emotion == "shocked":
-        # Alert exclamation badge on left
-        ex = 260
-        ey = 680 + int(math.sin(t * 14) * 14)
-        draw.polygon([(ex, ey - 58), (ex - 54, ey + 42), (ex + 54, ey + 42)], fill=(255, 90, 75), outline=(25, 28, 36), width=5)
-        draw.text((ex - 10, ey - 24), "!", font=FONT_PROP, fill=(255, 255, 255))
-
-
-def render_stickman_frame(frame_idx, scene):
-    img = Image.new("RGB", (WIDTH, HEIGHT), (248, 249, 252))
+# --- 3. GENERATE SCENE ILLUSTRATION (IMAGEN + PILLOW FALLBACK) ---
+def _fallback_scene_image(scene_text, out_png):
+    img = Image.new("RGB", (WIDTH, HEIGHT), (28, 34, 54))
     draw = ImageDraw.Draw(img)
+    cx = WIDTH // 2
+    ground_y = 1350
+    draw.line([(120, ground_y), (WIDTH - 120, ground_y)], fill=(230, 235, 245), width=8)
+    draw.line([(cx, ground_y - 240), (cx - 80, ground_y)], fill=(20, 20, 20), width=14)
+    draw.line([(cx, ground_y - 240), (cx + 80, ground_y)], fill=(20, 20, 20), width=14)
+    draw.rounded_rectangle([cx - 95, ground_y - 430, cx + 95, ground_y - 230], radius=24, fill=(255, 196, 36), outline=(20, 20, 20), width=8)
+    draw.ellipse([cx - 95, ground_y - 625, cx + 95, ground_y - 435], fill=(255, 255, 255), outline=(20, 20, 20), width=12)
+    draw.ellipse([cx - 42, ground_y - 545, cx - 18, ground_y - 521], fill=(20, 20, 20))
+    draw.ellipse([cx + 18, ground_y - 545, cx + 42, ground_y - 521], fill=(20, 20, 20))
+    draw.arc([cx - 35, ground_y - 505, cx + 35, ground_y - 465], 0, 180, fill=(20, 20, 20), width=8)
 
-    t = frame_idx / FPS
-
-    # Scrolling subtle grid to create real forward motion sense
-    grid_step = 90
-    scroll_x = int((t * 120) % grid_step)
-    for gx in range(-scroll_x, WIDTH + grid_step, grid_step):
-        draw.line([(gx, 0), (gx, HEIGHT)], fill=(235, 238, 245), width=2)
-    for gy in range(0, HEIGHT + grid_step, grid_step):
-        draw.line([(0, gy), (WIDTH, gy)], fill=(235, 238, 245), width=2)
-
-    # Top Keyword Badge Card
-    badge = scene.get("badge_text", "").upper().strip()
-    if badge:
-        badge_lines = fit_text_lines(draw, badge, FONT_BADGE, WIDTH - 340, max_lines=2)
-        draw.rounded_rectangle([130, 230, WIDTH - 130, 385], radius=30, fill=(255, 224, 71), outline=(20, 20, 20), width=6)
-        draw_centered_lines(draw, badge_lines, FONT_BADGE, WIDTH // 2, 255, fill=(20, 20, 20), gap=8)
-
-    # Ground line
-    ground_y = 1280
-    draw.line([(100, ground_y), (WIDTH - 100, ground_y)], fill=(40, 40, 40), width=8)
-
-    # Active walking & body motion
-    stride = math.sin(t * 9)
-    lift_l = max(0.0, math.cos(t * 9))
-    lift_r = max(0.0, -math.cos(t * 9))
-    bob = int(abs(stride) * 18)
-    lean = int(stride * 12)
-
-    cx = WIDTH // 2 + int(math.sin(t * 2.5) * 35)
-    hip_y = ground_y - 235 - bob
-    neck_y = hip_y - 225
-    head_r = 92
-    head_cy = neck_y - head_r + int(math.sin(t * 7) * 8)
-    stroke = 16
-    ink = (25, 28, 36)
-
-    # Scene props behind/around character
-    pose = scene.get("pose", "idle")
-    emotion = scene.get("emotion", "neutral")
-    draw_scene_props(draw, pose, emotion, t)
-
-    # Animated walking legs
-    foot_lx = cx + int(stride * 105)
-    foot_ly = ground_y - int(lift_l * 55)
-    foot_rx = cx - int(stride * 105)
-    foot_ry = ground_y - int(lift_r * 55)
-
-    draw.line([(cx, hip_y), (foot_lx, foot_ly)], fill=ink, width=stroke)
-    draw.line([(cx, hip_y), (foot_rx, foot_ry)], fill=ink, width=stroke)
-
-    # Torso with slight lean
-    top_x = cx + lean
-    draw.line([(top_x, neck_y), (cx, hip_y)], fill=ink, width=stroke)
-
-    # Arms based on Pose + dynamic swing
-    shoulder_y = neck_y + 42
-    swing = int(stride * 45)
-    wave = int(math.sin(t * 12) * 24)
-
-    if pose == "pointing":
-        draw.line([(top_x, shoulder_y), (top_x - 100 - swing, shoulder_y + 115)], fill=ink, width=stroke)
-        draw.line([(top_x, shoulder_y), (top_x + 205, shoulder_y - 45 + wave)], fill=ink, width=stroke)
-    elif pose == "thinking":
-        draw.line([(top_x, shoulder_y), (top_x - 95, shoulder_y + 125 - swing // 2)], fill=ink, width=stroke)
-        draw.line([(top_x, shoulder_y), (top_x + 110, shoulder_y + 35), (top_x + 52, head_cy + 72)], fill=ink, width=stroke)
-    elif pose == "celebrating":
-        draw.line([(top_x, shoulder_y), (top_x - 155, shoulder_y - 145 + wave)], fill=ink, width=stroke)
-        draw.line([(top_x, shoulder_y), (top_x + 155, shoulder_y - 145 - wave)], fill=ink, width=stroke)
-    elif pose == "shocked":
-        draw.line([(top_x, shoulder_y), (top_x - 140, head_cy + 5 + wave // 2)], fill=ink, width=stroke)
-        draw.line([(top_x, shoulder_y), (top_x + 140, head_cy + 5 - wave // 2)], fill=ink, width=stroke)
-    else:
-        draw.line([(top_x, shoulder_y), (top_x - 115 - swing, shoulder_y + 95)], fill=ink, width=stroke)
-        draw.line([(top_x, shoulder_y), (top_x + 115 + swing, shoulder_y + 95)], fill=ink, width=stroke)
-
-    # Head Circle
-    draw.ellipse(
-        [top_x - head_r, head_cy - head_r, top_x + head_r, head_cy + head_r],
-        fill=(255, 255, 255), outline=ink, width=stroke
-    )
-
-    # Eyes (blink every ~3 seconds)
-    is_blinking = (frame_idx % 90) in (0, 1, 2)
-    eye_y = head_cy - 15
-    if is_blinking:
-        draw.line([(top_x - 45, eye_y), (top_x - 20, eye_y)], fill=ink, width=8)
-        draw.line([(top_x + 20, eye_y), (top_x + 45, eye_y)], fill=ink, width=8)
-    else:
-        draw.ellipse([top_x - 42, eye_y - 10, top_x - 22, eye_y + 10], fill=ink)
-        draw.ellipse([top_x + 22, eye_y - 10, top_x + 42, eye_y + 10], fill=ink)
-
-    # Eyebrows based on emotion
-    if emotion == "angry":
-        draw.line([(top_x - 50, eye_y - 28), (top_x - 18, eye_y - 16)], fill=ink, width=7)
-        draw.line([(top_x + 50, eye_y - 28), (top_x + 18, eye_y - 16)], fill=ink, width=7)
-    elif emotion == "shocked":
-        draw.arc([top_x - 50, eye_y - 36, top_x - 16, eye_y - 16], 180, 360, fill=ink, width=6)
-        draw.arc([top_x + 16, eye_y - 36, top_x + 50, eye_y - 16], 180, 360, fill=ink, width=6)
-
-    # Talking Mouth (lip-sync oscillation)
-    mouth_y = head_cy + 35
-    talk_open = abs(math.sin(t * 18)) > 0.42
-    if emotion == "shocked":
-        draw.ellipse([top_x - 18, mouth_y - 18, top_x + 18, mouth_y + 22], outline=ink, width=8)
-    elif talk_open:
-        draw.ellipse([top_x - 26, mouth_y - 12, top_x + 26, mouth_y + 18], fill=ink)
-    else:
-        draw.arc([top_x - 28, mouth_y - 10, top_x + 28, mouth_y + 15], 0, 180, fill=ink, width=8)
-
-    # Subtitle Box at Bottom (fitted cleanly inside box)
-    sub_lines = fit_text_lines(draw, scene["narration"], FONT_SUB, WIDTH - 240, max_lines=3)
-    draw.rounded_rectangle([80, 1380, WIDTH - 80, 1660], radius=28, fill=(255, 255, 255), outline=(210, 215, 225), width=4)
-    draw_centered_lines(draw, sub_lines, FONT_SUB, WIDTH // 2, 1418, fill=(30, 35, 45), gap=14)
-
-    return img
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 42)
+    except Exception:
+        font = ImageFont.load_default()
+    draw.text((120, 1450), scene_text[:90], font=font, fill=(255, 255, 255))
+    img.save(out_png)
 
 
-# --- 4. ASSEMBLE FULL VIDEO ---
+def generate_scene_image(scene, out_png):
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    scene_desc = scene.get("image_prompt") or scene.get("narration", "")
+    full_prompt = f"{STYLE_ANCHOR} Scene action: {scene_desc}"
+
+    try:
+        result = client.models.generate_images(
+            model=IMAGE_MODEL,
+            prompt=full_prompt,
+            config=types.GenerateImagesConfig(
+                number_of_images=1,
+                output_mime_type="image/png",
+                aspect_ratio="9:16",
+            ),
+        )
+        generated = getattr(result, "generated_images", None) or []
+        if generated and getattr(generated[0], "image", None):
+            img_bytes = getattr(generated[0].image, "image_bytes", None)
+            if img_bytes:
+                with open(out_png, "wb") as f:
+                    f.write(img_bytes)
+                img = Image.open(out_png).convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+                img.save(out_png)
+                print(f"    Scene image ready via {IMAGE_MODEL}")
+                return
+    except Exception as exc:
+        print(f"    [Image API fallback] {exc}")
+
+    _fallback_scene_image(scene_desc, out_png)
+    print("    Scene image ready via fallback renderer")
+
+
+# --- 4. ASSEMBLE FULL VIDEO WITH MOTION + AUDIO ---
 async def build_video(storyboard, output_mp4):
     tmp_dir = tempfile.mkdtemp()
     segment_files = []
 
     try:
         for idx, scene in enumerate(storyboard["scenes"]):
-            print(f"  Scene {idx + 1}/{len(storyboard['scenes'])}: synthesizing audio...")
+            print(f"  Scene {idx + 1}/{len(storyboard['scenes'])}:")
             audio_path = os.path.join(tmp_dir, f"scene_{idx}.mp3")
-            audio_dur = await synthesize_scene_audio(scene["narration"], audio_path)
-            duration = audio_dur + 0.25
+            img_path = os.path.join(tmp_dir, f"scene_{idx}.png")
 
-            frames_dir = os.path.join(tmp_dir, f"frames_{idx}")
-            os.makedirs(frames_dir, exist_ok=True)
+            audio_dur = await synthesize_scene_audio(scene["narration"], audio_path)
+            duration = audio_dur + 0.35
             total_frames = max(1, int(duration * FPS))
 
-            for f_i in range(total_frames):
-                frame_img = render_stickman_frame(f_i, scene)
-                frame_img.save(os.path.join(frames_dir, f"frame_{f_i:05d}.png"))
+            generate_scene_image(scene, img_path)
 
+            # Subtle dynamic zoom/pan motion per scene + audio
+            zoom_expr = "min(zoom+0.0008,1.12)" if idx % 2 == 0 else "if(eq(on,1),1.10,max(zoom-0.0007,1.0))"
             seg_mp4 = os.path.join(tmp_dir, f"seg_{idx}.mp4")
+
             subprocess.run([
-                "ffmpeg", "-y", "-framerate", str(FPS),
-                "-i", os.path.join(frames_dir, "frame_%05d.png"),
+                "ffmpeg", "-y",
+                "-loop", "1", "-i", img_path,
                 "-i", audio_path,
-                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-vf", (
+                    f"scale={WIDTH * 2}:{HEIGHT * 2},"
+                    f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                    f"d={total_frames}:s={WIDTH}x{HEIGHT}:fps={FPS},"
+                    f"format=yuv420p"
+                ),
+                "-c:v", "libx264", "-preset", "fast", "-crf", "22",
                 "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
                 "-shortest", seg_mp4
             ], check=True)
@@ -458,13 +322,13 @@ def upload_to_youtube(video_path, storyboard):
 
 
 async def main():
-    print("1. Generating stickman storyboard...")
+    print("1. Generating storyboard & scene prompts...")
     storyboard = generate_storyboard()
     print(f"Topic: {storyboard['topic']}")
     with open(STORYBOARD_JSON, "w", encoding="utf-8") as f:
         json.dump(storyboard, f, indent=2, ensure_ascii=False)
 
-    print("2. Rendering stickman animation & audio...")
+    print("2. Generating scene visuals, voiceover & motion video...")
     await build_video(storyboard, OUTPUT_MP4)
 
     if ENABLE_YOUTUBE_UPLOAD:
