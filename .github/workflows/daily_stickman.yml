@@ -28,13 +28,20 @@ jobs:
           pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Stickman Pipeline
+      - name: Run Stickman Pipeline (Test Mode)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
         run: python main.py
+
+      - name: Upload Test Video Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stickman-test-video
+          path: |
+            final_stickman_short.mp4
+            storyboard_test.json
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Save Topic History
         run: |
