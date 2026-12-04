@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "30 11 * * *"   # 11:30 UTC = 4:30 PM Pakistan time
   workflow_dispatch:         # manual "Run workflow" button
+    inputs:
+      motion:
+        description: "rig = code-drawn moving stickmen | ai = AI video clips | still = old still images"
+        type: choice
+        default: rig
+        options: [rig, ai, still]
 
 permissions:
   contents: write            # needed to commit history.json
@@ -33,6 +39,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          MOTION: ${{ github.event.inputs.motion || 'rig' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           # YouTube (leave secrets unset while testing -> video is only saved as artifact)
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
