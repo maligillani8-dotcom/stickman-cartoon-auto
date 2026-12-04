@@ -128,16 +128,58 @@ def _openai_compat(url, key, model, prompt):
         url,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         json={"model": model, "temperature": 1.0,
-              "messages": [{"role": "user", "content": prompt}],
-              "response_format": {"type": "json_object"}},
+              "messages": [{"role": "user", "content": prompt}]},
         timeout=120,
     )
     check(r)
     return r.json()["choices"][0]["message"]["content"]
 
 
-def call_gemini(prompt):
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+def _ver(name: str) -> float:
+    mt = re.search(r"(\d+(?:\.\d+)?)", name)
+    return float(mt.group(1)) if mt else 0.0
+
+
+def gemini_models() -> list:
+    """Ask Google which models exist right now (names change often)."""
+    if os.getenv("GEMINI_MODEL"):
+        return [os.environ["GEMINI_MODEL"]]
+    found = []
+    try:
+        r = requests.get("https://generativelanguage.googleapis.com/v1beta/models",
+                         headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+                         params={"pageSize": 200}, timeout=60)
+        check(r)
+        bad = ("image", "tts", "live", "audio", "embedding", "robotics", "computer", "native", "exp", "vision")
+        for mo in r.json().get("models", []):
+            n = mo["name"].split("/")[-1]
+            if "generateContent" in mo.get("supportedGenerationMethods", []) and "flash" in n \
+                    and not any(x in n for x in bad):
+                found.append(n)
+        found.sort(key=lambda n: (-_ver(n), "lite" in n))
+    except Exception as e:
+        print(f"[story] could not list Gemini models: {e}")
+    return list(dict.fromkeys(found[:4] + ["gemini-3.5-flash-lite", "gemini-3.5-flash"]))
+
+
+def groq_models() -> list:
+    if os.getenv("GROQ_MODEL"):
+        return [os.environ["GROQ_MODEL"]]
+    found = []
+    try:
+        r = requests.get("https://api.groq.com/openai/v1/models",
+                         headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}, timeout=60)
+        check(r)
+        bad = ("whisper", "guard", "tts", "orpheus", "playai", "distil", "safeguard", "embed")
+        ids = [x["id"] for x in r.json().get("data", []) if not any(b in x["id"].lower() for b in bad)]
+        good = ("versatile", "70b", "120b", "maverick", "gpt-oss", "kimi", "qwen")
+        found = sorted(ids, key=lambda i: -sum(g in i.lower() for g in good))
+    except Exception as e:
+        print(f"[story] could not list Groq models: {e}")
+    return found[:4]
+
+
+def call_gemini(model, prompt):
     r = requests.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json"},
@@ -149,15 +191,14 @@ def call_gemini(prompt):
     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
 
 
-def call_groq(prompt):
+def call_groq(model, prompt):
     return _openai_compat("https://api.groq.com/openai/v1/chat/completions",
-                          os.environ["GROQ_API_KEY"],
-                          os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"), prompt)
+                          os.environ["GROQ_API_KEY"], model, prompt)
 
 
-def call_pollinations_text(prompt):
+def call_pollinations_text(model, prompt):
     return _openai_compat("https://gen.pollinations.ai/v1/chat/completions",
-                          os.environ["POLLINATIONS_API_KEY"], "openai", prompt)
+                          os.environ["POLLINATIONS_API_KEY"], model, prompt)
 
 
 def validate_story(d: dict) -> dict:
@@ -180,18 +221,19 @@ def generate_story(color: str, past: list) -> dict:
     else:
         prompt = build_story_prompt(color, past)
         validate = validate_story
-    providers = [("gemini", call_gemini, "GEMINI_API_KEY"),
-                 ("groq", call_groq, "GROQ_API_KEY"),
-                 ("pollinations", call_pollinations_text, "POLLINATIONS_API_KEY")]
-    for name, fn, env in providers:
+    providers = [("gemini", call_gemini, gemini_models, "GEMINI_API_KEY"),
+                 ("groq", call_groq, groq_models, "GROQ_API_KEY"),
+                 ("pollinations", call_pollinations_text, lambda: ["openai", "mistral"], "POLLINATIONS_API_KEY")]
+    for name, fn, models, env in providers:
         if not os.getenv(env):
             continue
-        try:
-            story = validate(extract_json(fn(prompt)))
-            print(f"[story] ok via {name}: {story['title']}")
-            return story
-        except Exception as e:
-            print(f"[story] {name} failed: {e}")
+        for model in models():
+            try:
+                story = validate(extract_json(fn(model, prompt)))
+                print(f"[story] ok via {name}/{model}: {story['title']}")
+                return story
+            except Exception as e:
+                print(f"[story] {name}/{model} failed: {str(e)[:200]}")
     raise RuntimeError("No LLM provider worked (check API key secrets / quota).")
 
 
