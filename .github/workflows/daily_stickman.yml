@@ -10,6 +10,10 @@ on:
         type: choice
         default: rig
         options: [rig, ai, still]
+      scenes:
+        description: "number of scenes (empty = default; for ai mode try 1 first, it costs credits)"
+        type: string
+        default: ""
 
 permissions:
   contents: write            # needed to commit history.json
@@ -40,6 +44,8 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           MOTION: ${{ github.event.inputs.motion || 'rig' }}
+          N_SCENES: ${{ github.event.inputs.scenes }}
+          DIALOGUE_LANG: Urdu            # language the characters speak (ai mode)
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           # YouTube (leave secrets unset while testing -> video is only saved as artifact)
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
