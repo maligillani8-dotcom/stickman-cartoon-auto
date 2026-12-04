@@ -1,10 +1,12 @@
 import os
 import json
 import math
+import time
 import asyncio
 import subprocess
 import tempfile
 import shutil
+from gtts import gTTS
 from PIL import Image, ImageDraw, ImageFont
 import edge_tts
 from google import genai
@@ -25,7 +27,7 @@ PRIVACY_STATUS = "private"  # "private" | "unlisted" | "public"
 
 WIDTH, HEIGHT = 1080, 1920  # YouTube Shorts (9:16)
 FPS = 30
-VOICE = "en-US-ChristopherNeural"
+VOICE = "en-US-AndrewNeural"
 HISTORY_FILE = "history.json"
 OUTPUT_MP4 = "final_stickman_short.mp4"
 STORYBOARD_JSON = "storyboard_test.json"
@@ -62,7 +64,7 @@ def generate_storyboard():
         }}
       ]
     }}
-    Include 5 to 7 scenes total.
+    Include 5 to 7 scenes total. Keep each narration clear, energetic, and easy to speak aloud.
     """
 
     response = client.models.generate_content(
@@ -98,19 +100,79 @@ def generate_storyboard():
     return data
 
 
-# --- 2. GENERATE AUDIO PER SCENE (EDGE-TTS) ---
-async def synthesize_scene_audio(text, out_mp3):
-    communicate = edge_tts.Communicate(text, VOICE, rate="+8%")
-    await communicate.save(out_mp3)
-
-
+# --- 2. GENERATE AUDIO PER SCENE (WITH FALLBACKS) ---
 def get_audio_duration(filepath):
+    if not os.path.exists(filepath) or os.path.getsize(filepath) < 500:
+        return 0.0
     cmd = [
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1", filepath
     ]
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
-    return float(result.stdout.strip())
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result.returncode != 0:
+        return 0.0
+    try:
+        dur = float(result.stdout.strip())
+        return dur if math.isfinite(dur) and dur > 0.2 else 0.0
+    except ValueError:
+        return 0.0
+
+
+async def _try_edge_tts(text, out_mp3):
+    for attempt in range(3):
+        try:
+            communicate = edge_tts.Communicate(text, VOICE, rate="+6%")
+            await communicate.save(out_mp3)
+            if get_audio_duration(out_mp3) > 0.3:
+                return "edge-tts"
+        except Exception as exc:
+            print(f"    [edge-tts retry {attempt + 1}] {exc}")
+        time.sleep(1.2)
+    return None
+
+
+def _try_gtts(text, out_mp3):
+    try:
+        tts = gTTS(text=text, lang="en", slow=False)
+        tts.save(out_mp3)
+        if get_audio_duration(out_mp3) > 0.3:
+            return "gTTS"
+    except Exception as exc:
+        print(f"    [gTTS fallback failed] {exc}")
+    return None
+
+
+def _try_espeak_fallback(text, out_mp3):
+    wav_tmp = out_mp3 + ".wav"
+    try:
+        subprocess.run(["espeak", "-s", "165", "-w", wav_tmp, text], check=True)
+        subprocess.run([
+            "ffmpeg", "-y", "-i", wav_tmp,
+            "-c:a", "aac", "-b:a", "128k", out_mp3
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        if get_audio_duration(out_mp3) > 0.3:
+            return "espeak"
+    except Exception:
+        pass
+    finally:
+        if os.path.exists(wav_tmp):
+            os.remove(wav_tmp)
+    return None
+
+
+async def synthesize_scene_audio(text, out_mp3):
+    engine = await _try_edge_tts(text, out_mp3)
+    if not engine:
+        engine = _try_gtts(text, out_mp3)
+    if not engine:
+        engine = _try_espeak_fallback(text, out_mp3)
+
+    duration = get_audio_duration(out_mp3)
+    if not engine or duration <= 0.2:
+        raise RuntimeError(f"Failed to synthesize valid audio for scene: {text[:60]}")
+
+    print(f"    Audio ready via {engine} ({duration:.2f}s)")
+    return duration
 
 
 # --- 3. STICKMAN PROCEDURAL FRAME RENDERER ---
@@ -124,11 +186,12 @@ def load_font(size):
     return ImageFont.load_default()
 
 
-FONT_BADGE = load_font(62)
-FONT_SUB = load_font(48)
+FONT_BADGE = load_font(56)
+FONT_SUB = load_font(44)
+FONT_PROP = load_font(54)
 
 
-def draw_wrapped_text(draw, text, font, max_width, center_x, start_y, fill=(20, 20, 20)):
+def fit_text_lines(draw, text, font, max_width, max_lines=3):
     words = text.split()
     lines, current = [], ""
     for w in words:
@@ -137,103 +200,183 @@ def draw_wrapped_text(draw, text, font, max_width, center_x, start_y, fill=(20, 
         if bbox[2] - bbox[0] <= max_width:
             current = test
         else:
-            lines.append(current)
+            if current:
+                lines.append(current)
             current = w
     if current:
         lines.append(current)
 
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = lines[-1].rstrip(".") + "..."
+    return lines
+
+
+def draw_centered_lines(draw, lines, font, center_x, start_y, fill=(20, 20, 20), gap=12):
     y = start_y
     for line in lines:
         bbox = draw.textbbox((0, 0), line, font=font)
         w = bbox[2] - bbox[0]
+        h = bbox[3] - bbox[1]
         draw.text((center_x - w // 2, y), line, font=font, fill=fill)
-        y += (bbox[3] - bbox[1]) + 14
+        y += h + gap
+
+
+def draw_scene_props(draw, pose, emotion, t):
+    pulse = math.sin(t * 7)
+
+    if pose == "thinking":
+        # Floating lightbulb / question mark above right side
+        bx = 780
+        by = 640 + int(pulse * 18)
+        draw.ellipse([bx - 55, by - 55, bx + 55, by + 55], fill=(255, 232, 102), outline=(25, 28, 36), width=6)
+        draw.text((bx - 16, by - 32), "?", font=FONT_PROP, fill=(25, 28, 36))
+
+    elif pose == "celebrating":
+        # Animated sparkles around the stickman
+        sparkles = [
+            (250, 660, int(pulse * 12)),
+            (830, 640, int(-pulse * 12)),
+            (290, 960, int(-pulse * 10)),
+            (790, 950, int(pulse * 10)),
+        ]
+        for sx, sy, dy in sparkles:
+            y_pos = sy + dy
+            draw.line([(sx - 24, y_pos), (sx + 24, y_pos)], fill=(255, 175, 0), width=7)
+            draw.line([(sx, y_pos - 24), (sx, y_pos + 24)], fill=(255, 175, 0), width=7)
+
+    elif pose == "pointing":
+        # Forward arrow showing momentum / direction
+        ax = 790 + int(pulse * 22)
+        ay = 960
+        draw.line([(ax - 70, ay), (ax + 40, ay)], fill=(230, 65, 50), width=12)
+        draw.polygon([(ax + 40, ay - 26), (ax + 85, ay), (ax + 40, ay + 26)], fill=(230, 65, 50))
+
+    elif pose == "shocked" or emotion == "shocked":
+        # Alert exclamation badge on left
+        ex = 260
+        ey = 680 + int(math.sin(t * 14) * 14)
+        draw.polygon([(ex, ey - 58), (ex - 54, ey + 42), (ex + 54, ey + 42)], fill=(255, 90, 75), outline=(25, 28, 36), width=5)
+        draw.text((ex - 10, ey - 24), "!", font=FONT_PROP, fill=(255, 255, 255))
 
 
 def render_stickman_frame(frame_idx, scene):
     img = Image.new("RGB", (WIDTH, HEIGHT), (248, 249, 252))
     draw = ImageDraw.Draw(img)
 
-    for gx in range(0, WIDTH, 90):
+    t = frame_idx / FPS
+
+    # Scrolling subtle grid to create real forward motion sense
+    grid_step = 90
+    scroll_x = int((t * 120) % grid_step)
+    for gx in range(-scroll_x, WIDTH + grid_step, grid_step):
         draw.line([(gx, 0), (gx, HEIGHT)], fill=(235, 238, 245), width=2)
-    for gy in range(0, HEIGHT, 90):
+    for gy in range(0, HEIGHT + grid_step, grid_step):
         draw.line([(0, gy), (WIDTH, gy)], fill=(235, 238, 245), width=2)
 
-    badge = scene.get("badge_text", "").upper()
+    # Top Keyword Badge Card
+    badge = scene.get("badge_text", "").upper().strip()
     if badge:
-        draw.rounded_rectangle([140, 240, WIDTH - 140, 380], radius=30, fill=(255, 224, 71), outline=(20, 20, 20), width=6)
-        draw_wrapped_text(draw, badge, FONT_BADGE, WIDTH - 320, WIDTH // 2, 275, fill=(20, 20, 20))
+        badge_lines = fit_text_lines(draw, badge, FONT_BADGE, WIDTH - 340, max_lines=2)
+        draw.rounded_rectangle([130, 230, WIDTH - 130, 385], radius=30, fill=(255, 224, 71), outline=(20, 20, 20), width=6)
+        draw_centered_lines(draw, badge_lines, FONT_BADGE, WIDTH // 2, 255, fill=(20, 20, 20), gap=8)
 
+    # Ground line
     ground_y = 1280
-    draw.line([(120, ground_y), (WIDTH - 120, ground_y)], fill=(40, 40, 40), width=8)
+    draw.line([(100, ground_y), (WIDTH - 100, ground_y)], fill=(40, 40, 40), width=8)
 
-    t = frame_idx / FPS
-    bob = int(math.sin(t * 6) * 10)
-    cx = WIDTH // 2
-    hip_y = ground_y - 240 + bob
-    neck_y = hip_y - 230
-    head_r = 95
-    head_cy = neck_y - head_r
+    # Active walking & body motion
+    stride = math.sin(t * 9)
+    lift_l = max(0.0, math.cos(t * 9))
+    lift_r = max(0.0, -math.cos(t * 9))
+    bob = int(abs(stride) * 18)
+    lean = int(stride * 12)
+
+    cx = WIDTH // 2 + int(math.sin(t * 2.5) * 35)
+    hip_y = ground_y - 235 - bob
+    neck_y = hip_y - 225
+    head_r = 92
+    head_cy = neck_y - head_r + int(math.sin(t * 7) * 8)
     stroke = 16
     ink = (25, 28, 36)
 
-    draw.line([(cx, hip_y), (cx - 75, ground_y)], fill=ink, width=stroke)
-    draw.line([(cx, hip_y), (cx + 75, ground_y)], fill=ink, width=stroke)
-    draw.line([(cx, neck_y), (cx, hip_y)], fill=ink, width=stroke)
-
+    # Scene props behind/around character
     pose = scene.get("pose", "idle")
-    shoulder_y = neck_y + 45
-    wave = int(math.sin(t * 10) * 20)
+    emotion = scene.get("emotion", "neutral")
+    draw_scene_props(draw, pose, emotion, t)
+
+    # Animated walking legs
+    foot_lx = cx + int(stride * 105)
+    foot_ly = ground_y - int(lift_l * 55)
+    foot_rx = cx - int(stride * 105)
+    foot_ry = ground_y - int(lift_r * 55)
+
+    draw.line([(cx, hip_y), (foot_lx, foot_ly)], fill=ink, width=stroke)
+    draw.line([(cx, hip_y), (foot_rx, foot_ry)], fill=ink, width=stroke)
+
+    # Torso with slight lean
+    top_x = cx + lean
+    draw.line([(top_x, neck_y), (cx, hip_y)], fill=ink, width=stroke)
+
+    # Arms based on Pose + dynamic swing
+    shoulder_y = neck_y + 42
+    swing = int(stride * 45)
+    wave = int(math.sin(t * 12) * 24)
 
     if pose == "pointing":
-        draw.line([(cx, shoulder_y), (cx - 110, shoulder_y + 110)], fill=ink, width=stroke)
-        draw.line([(cx, shoulder_y), (cx + 190, shoulder_y - 40 + wave)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x - 100 - swing, shoulder_y + 115)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x + 205, shoulder_y - 45 + wave)], fill=ink, width=stroke)
     elif pose == "thinking":
-        draw.line([(cx, shoulder_y), (cx - 90, shoulder_y + 130)], fill=ink, width=stroke)
-        draw.line([(cx, shoulder_y), (cx + 110, shoulder_y + 40), (cx + 55, head_cy + 75)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x - 95, shoulder_y + 125 - swing // 2)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x + 110, shoulder_y + 35), (top_x + 52, head_cy + 72)], fill=ink, width=stroke)
     elif pose == "celebrating":
-        draw.line([(cx, shoulder_y), (cx - 150, shoulder_y - 140 + wave)], fill=ink, width=stroke)
-        draw.line([(cx, shoulder_y), (cx + 150, shoulder_y - 140 - wave)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x - 155, shoulder_y - 145 + wave)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x + 155, shoulder_y - 145 - wave)], fill=ink, width=stroke)
     elif pose == "shocked":
-        draw.line([(cx, shoulder_y), (cx - 135, head_cy + 10)], fill=ink, width=stroke)
-        draw.line([(cx, shoulder_y), (cx + 135, head_cy + 10)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x - 140, head_cy + 5 + wave // 2)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x + 140, head_cy + 5 - wave // 2)], fill=ink, width=stroke)
     else:
-        draw.line([(cx, shoulder_y), (cx - 120, shoulder_y + 90 + wave)], fill=ink, width=stroke)
-        draw.line([(cx, shoulder_y), (cx + 120, shoulder_y + 90 - wave)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x - 115 - swing, shoulder_y + 95)], fill=ink, width=stroke)
+        draw.line([(top_x, shoulder_y), (top_x + 115 + swing, shoulder_y + 95)], fill=ink, width=stroke)
 
+    # Head Circle
     draw.ellipse(
-        [cx - head_r, head_cy - head_r, cx + head_r, head_cy + head_r],
+        [top_x - head_r, head_cy - head_r, top_x + head_r, head_cy + head_r],
         fill=(255, 255, 255), outline=ink, width=stroke
     )
 
+    # Eyes (blink every ~3 seconds)
     is_blinking = (frame_idx % 90) in (0, 1, 2)
     eye_y = head_cy - 15
     if is_blinking:
-        draw.line([(cx - 45, eye_y), (cx - 20, eye_y)], fill=ink, width=8)
-        draw.line([(cx + 20, eye_y), (cx + 45, eye_y)], fill=ink, width=8)
+        draw.line([(top_x - 45, eye_y), (top_x - 20, eye_y)], fill=ink, width=8)
+        draw.line([(top_x + 20, eye_y), (top_x + 45, eye_y)], fill=ink, width=8)
     else:
-        draw.ellipse([cx - 42, eye_y - 10, cx - 22, eye_y + 10], fill=ink)
-        draw.ellipse([cx + 22, eye_y - 10, cx + 42, eye_y + 10], fill=ink)
+        draw.ellipse([top_x - 42, eye_y - 10, top_x - 22, eye_y + 10], fill=ink)
+        draw.ellipse([top_x + 22, eye_y - 10, top_x + 42, eye_y + 10], fill=ink)
 
-    emotion = scene.get("emotion", "neutral")
+    # Eyebrows based on emotion
     if emotion == "angry":
-        draw.line([(cx - 50, eye_y - 28), (cx - 18, eye_y - 16)], fill=ink, width=7)
-        draw.line([(cx + 50, eye_y - 28), (cx + 18, eye_y - 16)], fill=ink, width=7)
+        draw.line([(top_x - 50, eye_y - 28), (top_x - 18, eye_y - 16)], fill=ink, width=7)
+        draw.line([(top_x + 50, eye_y - 28), (top_x + 18, eye_y - 16)], fill=ink, width=7)
     elif emotion == "shocked":
-        draw.arc([cx - 50, eye_y - 36, cx - 16, eye_y - 16], 180, 360, fill=ink, width=6)
-        draw.arc([cx + 16, eye_y - 36, cx + 50, eye_y - 16], 180, 360, fill=ink, width=6)
+        draw.arc([top_x - 50, eye_y - 36, top_x - 16, eye_y - 16], 180, 360, fill=ink, width=6)
+        draw.arc([top_x + 16, eye_y - 36, top_x + 50, eye_y - 16], 180, 360, fill=ink, width=6)
 
+    # Talking Mouth (lip-sync oscillation)
     mouth_y = head_cy + 35
-    talk_open = abs(math.sin(t * 18)) > 0.45
+    talk_open = abs(math.sin(t * 18)) > 0.42
     if emotion == "shocked":
-        draw.ellipse([cx - 18, mouth_y - 18, cx + 18, mouth_y + 22], outline=ink, width=8)
+        draw.ellipse([top_x - 18, mouth_y - 18, top_x + 18, mouth_y + 22], outline=ink, width=8)
     elif talk_open:
-        draw.ellipse([cx - 26, mouth_y - 12, cx + 26, mouth_y + 18], fill=ink)
+        draw.ellipse([top_x - 26, mouth_y - 12, top_x + 26, mouth_y + 18], fill=ink)
     else:
-        draw.arc([cx - 28, mouth_y - 10, cx + 28, mouth_y + 15], 0, 180, fill=ink, width=8)
+        draw.arc([top_x - 28, mouth_y - 10, top_x + 28, mouth_y + 15], 0, 180, fill=ink, width=8)
 
+    # Subtitle Box at Bottom (fitted cleanly inside box)
+    sub_lines = fit_text_lines(draw, scene["narration"], FONT_SUB, WIDTH - 240, max_lines=3)
     draw.rounded_rectangle([80, 1380, WIDTH - 80, 1660], radius=28, fill=(255, 255, 255), outline=(210, 215, 225), width=4)
-    draw_wrapped_text(draw, scene["narration"], FONT_SUB, WIDTH - 220, WIDTH // 2, 1425, fill=(30, 35, 45))
+    draw_centered_lines(draw, sub_lines, FONT_SUB, WIDTH // 2, 1418, fill=(30, 35, 45), gap=14)
 
     return img
 
@@ -245,9 +388,10 @@ async def build_video(storyboard, output_mp4):
 
     try:
         for idx, scene in enumerate(storyboard["scenes"]):
+            print(f"  Scene {idx + 1}/{len(storyboard['scenes'])}: synthesizing audio...")
             audio_path = os.path.join(tmp_dir, f"scene_{idx}.mp3")
-            await synthesize_scene_audio(scene["narration"], audio_path)
-            duration = get_audio_duration(audio_path) + 0.25
+            audio_dur = await synthesize_scene_audio(scene["narration"], audio_path)
+            duration = audio_dur + 0.25
 
             frames_dir = os.path.join(tmp_dir, f"frames_{idx}")
             os.makedirs(frames_dir, exist_ok=True)
@@ -263,7 +407,8 @@ async def build_video(storyboard, output_mp4):
                 "-i", os.path.join(frames_dir, "frame_%05d.png"),
                 "-i", audio_path,
                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-shortest", seg_mp4
+                "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+                "-shortest", seg_mp4
             ], check=True)
             segment_files.append(seg_mp4)
 
