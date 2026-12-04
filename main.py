@@ -65,18 +65,10 @@ def generate_storyboard():
     """
 
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=prompt,
         config=types.GenerateContentConfig(response_mime_type="application/json"),
     )
-    data = json.loads(response.text)
-
-    past_topics.append(data["topic"])
-    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(past_topics, f, indent=2)
-
-    return data
-
 
 # --- 2. GENERATE AUDIO PER SCENE (EDGE-TTS) ---
 async def synthesize_scene_audio(text, out_mp3):
