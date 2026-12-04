@@ -1,6 +1,6 @@
 google-genai
 edge-tts
+gTTS
 Pillow
-numpy
 google-api-python-client
-google-auth-oauthlib
+google-auth
