@@ -45,11 +45,11 @@ WIDTH, HEIGHT = 1080, 1920  # YouTube Shorts (9:16)
 FPS = 30
 VOICE = "en-US-AndrewNeural"
 GEMINI_TEXT_MODELS = [
-    os.environ.get("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
+    os.environ.get("GEMINI_TEXT_MODEL") or "gemini-3.5-flash-lite",
     "gemini-2.5-flash-lite",
 ]
 GEMINI_IMAGE_MODELS = [
-    os.environ.get("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image"),
+    os.environ.get("GEMINI_IMAGE_MODEL") or "gemini-2.5-flash-image",
 ]
 HF_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell"
 HF_PROVIDER = "fal-ai"
@@ -88,6 +88,11 @@ def _parse_and_validate_storyboard(raw_text, past_topics):
         raise RuntimeError(f"Unexpected storyboard structure: {data}")
     if not isinstance(data["scenes"], list) or len(data["scenes"]) == 0:
         raise RuntimeError("Storyboard has no scenes.")
+
+    max_scenes_env = (os.environ.get("N_SCENES") or "").strip()
+    if max_scenes_env.isdigit():
+        n_scenes = max(1, int(max_scenes_env))
+        data["scenes"] = data["scenes"][:n_scenes]
 
     data.setdefault("title", f"{data['topic']} #Shorts")
     data.setdefault("description", f"{data['topic']}\n#Shorts #Stickman")
