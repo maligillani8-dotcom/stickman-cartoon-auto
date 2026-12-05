@@ -8,7 +8,6 @@ import urllib.request
 import subprocess
 import tempfile
 import shutil
-from gtts import gTTS
 from PIL import Image, ImageDraw, ImageFont
 import edge_tts
 from huggingface_hub import InferenceClient
@@ -17,6 +16,11 @@ from google.genai import types
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+
+try:
+    from gtts import gTTS
+except ImportError:
+    gTTS = None
 
 # --- CONFIGURATION ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
@@ -228,6 +232,8 @@ async def _try_edge_tts(text, out_mp3):
 
 
 def _try_gtts(text, out_mp3):
+    if gTTS is None:
+        return None
     try:
         tts = gTTS(text=text, lang="en", slow=False)
         tts.save(out_mp3)
