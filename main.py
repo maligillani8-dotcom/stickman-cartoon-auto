@@ -10,7 +10,6 @@ import tempfile
 import shutil
 from PIL import Image, ImageDraw, ImageFont
 import edge_tts
-from huggingface_hub import InferenceClient
 from google import genai
 from google.genai import types
 from google.oauth2.credentials import Credentials
@@ -21,6 +20,11 @@ try:
     from gtts import gTTS
 except ImportError:
     gTTS = None
+
+try:
+    from huggingface_hub import InferenceClient
+except ImportError:
+    InferenceClient = None
 
 # --- CONFIGURATION ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
@@ -419,6 +423,8 @@ def _try_pollinations_image(full_prompt, out_png, seed=42):
 
 
 def _try_huggingface_image(full_prompt, out_png):
+    if InferenceClient is None:
+        return None
     hf_token = (HF_API_KEY or "").strip()
     if not hf_token:
         raise RuntimeError("HF_TOKEN not set")
@@ -450,8 +456,9 @@ def generate_scene_image(scene, out_png, scene_idx=0):
     for name, fn in image_providers:
         try:
             used = fn()
-            print(f"    Scene image ready via {used}")
-            return
+            if used:
+                print(f"    Scene image ready via {used}")
+                return
         except Exception as exc:
             print(f"    [{name} fallback] {exc}")
 
