@@ -33,19 +33,24 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
 POLLINATIONS_API_KEY = os.environ.get("POLLINATIONS_API_KEY")
 HF_API_KEY = os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_API_KEY")
 
-YT_CLIENT_ID = os.environ.get("YT_CLIENT_ID")
-YT_CLIENT_SECRET = os.environ.get("YT_CLIENT_SECRET")
-YT_REFRESH_TOKEN = os.environ.get("YT_REFRESH_TOKEN")
+YT_CLIENT_ID = os.environ.get("YOUTUBE_CLIENT_ID") or os.environ.get("YT_CLIENT_ID")
+YT_CLIENT_SECRET = os.environ.get("YOUTUBE_CLIENT_SECRET") or os.environ.get("YT_CLIENT_SECRET")
+YT_REFRESH_TOKEN = os.environ.get("YOUTUBE_REFRESH_TOKEN") or os.environ.get("YT_REFRESH_TOKEN")
 
 # Jab sirf test karna ho to False rakhein; live upload ke liye True kar dein
 ENABLE_YOUTUBE_UPLOAD = False
-PRIVACY_STATUS = "private"  # "private" | "unlisted" | "public"
+PRIVACY_STATUS = os.environ.get("YOUTUBE_PRIVACY", "private")  # "private" | "unlisted" | "public"
 
 WIDTH, HEIGHT = 1080, 1920  # YouTube Shorts (9:16)
 FPS = 30
 VOICE = "en-US-AndrewNeural"
-GEMINI_TEXT_MODEL = "gemini-2.5-flash"
-GEMINI_IMAGE_MODEL = "gemini-2.5-flash-image"
+GEMINI_TEXT_MODELS = [
+    os.environ.get("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
+    "gemini-2.5-flash-lite",
+]
+GEMINI_IMAGE_MODELS = [
+    os.environ.get("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image"),
+]
 HF_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell"
 HF_PROVIDER = "fal-ai"
 HISTORY_FILE = "history.json"
@@ -137,12 +142,22 @@ def _try_gemini_storyboard(prompt):
         api_key=GEMINI_API_KEY,
         http_options=types.HttpOptions(timeout=30000),
     )
-    response = client.models.generate_content(
-        model=GEMINI_TEXT_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(response_mime_type="application/json"),
-    )
-    return getattr(response, "text", None) or ""
+    model_errors = []
+    for model_name in GEMINI_TEXT_MODELS:
+        if not model_name:
+            continue
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(response_mime_type="application/json"),
+            )
+            txt = getattr(response, "text", None) or ""
+            if txt.strip():
+                return txt
+        except Exception as exc:
+            model_errors.append(f"{model_name}: {exc}")
+    raise RuntimeError(" | ".join(model_errors) or "Gemini storyboard failed")
 
 
 def _try_openai_compatible_storyboard(url, api_key, model, prompt, extra_headers=None):
@@ -390,19 +405,27 @@ def _try_gemini_image(full_prompt, out_png):
         api_key=GEMINI_API_KEY,
         http_options=types.HttpOptions(timeout=35000),
     )
-    resp = client.models.generate_content(
-        model=GEMINI_IMAGE_MODEL,
-        contents=full_prompt,
-        config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
-    )
-    for cand in (getattr(resp, "candidates", None) or []):
-        content = getattr(cand, "content", None)
-        for part in (getattr(content, "parts", None) or []):
-            inline_data = getattr(part, "inline_data", None)
-            if inline_data and getattr(inline_data, "data", None):
-                _save_resized_image_bytes(inline_data.data, out_png)
-                return GEMINI_IMAGE_MODEL
-    raise RuntimeError("No image inline_data returned by Gemini")
+    last_err = "No image inline_data returned by Gemini"
+    for model_name in GEMINI_IMAGE_MODELS:
+        if not model_name:
+            continue
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=full_prompt,
+                config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+            )
+            for cand in (getattr(resp, "candidates", None) or []):
+                content = getattr(cand, "content", None)
+                for part in (getattr(content, "parts", None) or []):
+                    inline_data = getattr(part, "inline_data", None)
+                    if inline_data and getattr(inline_data, "data", None):
+                        _save_resized_image_bytes(inline_data.data, out_png)
+                        return model_name
+            last_err = f"{model_name}: no inline_data"
+        except Exception as exc:
+            last_err = f"{model_name}: {exc}"
+    raise RuntimeError(last_err)
 
 
 def _try_pollinations_image(full_prompt, out_png, seed=42):
