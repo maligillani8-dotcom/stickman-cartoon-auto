@@ -9,7 +9,10 @@ on:
         description: "rig = code-drawn moving stickmen | ai = AI video clips | still = old still images"
         type: choice
         default: rig
-        options: [rig, ai, still]
+        options:
+          - rig
+          - ai
+          - still
       scenes:
         description: "number of scenes (empty = default; for ai mode try 1 first, it costs credits)"
         type: string
@@ -23,9 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
@@ -34,27 +39,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
-      - name: Install dependenciesrun: |
-              python -m pip install --upgrade pip
-              pip install gTTS Pillow edge-tts huggingface_hub google-genai google-api-python-client google-auth
 
-      - name: Install Python deps
-        run: pip install -r requirements.txt
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          fi
+          pip install gTTS Pillow edge-tts huggingface_hub google-genai google-api-python-client google-auth
 
       - name: Generate video
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           MOTION: ${{ github.event.inputs.motion || 'rig' }}
           N_SCENES: ${{ github.event.inputs.scenes }}
-          DIALOGUE_LANG: Urdu            # language the characters speak (ai mode)
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          DIALOGUE_LANG: Urdu
           # YouTube (leave secrets unset while testing -> video is only saved as artifact)
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-          YOUTUBE_PRIVACY: private      # change to public when you are happy
+          YOUTUBE_PRIVACY: private
         run: python main.py
 
       - name: Save video as artifact (download from the run page)
@@ -64,11 +71,18 @@ jobs:
           path: |
             output/*.mp4
             output/meta.json
+            *.mp4
+          if-no-files-found: ignore
           retention-days: 7
 
       - name: Commit history.json
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
-          git add history.json
-          git diff --cached --quiet || (git commit -m "update history" && git push)
+          if [ -f history.json ]; then
+            git add history.json
+            if [ -n "$(git status --porcelain)" ]; then
+              git commit -m "update history"
+              git push
+            fi
+          fi
