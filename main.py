@@ -3,11 +3,10 @@ import json
 import math
 import time
 import asyncio
-import urllib.parse
-import urllib.request
 import subprocess
 import tempfile
 import shutil
+import urllib.request
 from PIL import Image, ImageDraw, ImageFont
 import edge_tts
 from google import genai
@@ -21,55 +20,38 @@ try:
 except ImportError:
     gTTS = None
 
-try:
-    from huggingface_hub import InferenceClient
-except ImportError:
-    InferenceClient = None
-
 # --- CONFIGURATION ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
-POLLINATIONS_API_KEY = os.environ.get("POLLINATIONS_API_KEY")
-HF_API_KEY = os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_API_KEY")
 
 YT_CLIENT_ID = os.environ.get("YOUTUBE_CLIENT_ID") or os.environ.get("YT_CLIENT_ID")
 YT_CLIENT_SECRET = os.environ.get("YOUTUBE_CLIENT_SECRET") or os.environ.get("YT_CLIENT_SECRET")
 YT_REFRESH_TOKEN = os.environ.get("YOUTUBE_REFRESH_TOKEN") or os.environ.get("YT_REFRESH_TOKEN")
 
-# Jab sirf test karna ho to False rakhein; live upload ke liye True kar dein
-ENABLE_YOUTUBE_UPLOAD = False
-PRIVACY_STATUS = os.environ.get("YOUTUBE_PRIVACY", "private")  # "private" | "unlisted" | "public"
+ENABLE_YOUTUBE_UPLOAD = (os.environ.get("ENABLE_YOUTUBE_UPLOAD", "false").strip().lower() == "true")
+PRIVACY_STATUS = os.environ.get("YOUTUBE_PRIVACY", "private")
 
-WIDTH, HEIGHT = 1080, 1920  # YouTube Shorts (9:16)
+WIDTH, HEIGHT = 1080, 1920
 FPS = 30
 VOICE = "en-US-AndrewNeural"
 GEMINI_TEXT_MODELS = [
     os.environ.get("GEMINI_TEXT_MODEL") or "gemini-3.5-flash-lite",
     "gemini-2.5-flash-lite",
 ]
-GEMINI_IMAGE_MODELS = [
-    os.environ.get("GEMINI_IMAGE_MODEL") or "gemini-2.5-flash-image",
-]
-HF_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell"
-HF_PROVIDER = "fal-ai"
+
+FLOW_DIR = os.environ.get("FLOW_ASSETS_DIR", "flow_assets")
+FIRST_VIDEO_JSON = "first_video.json"
 HISTORY_FILE = "history.json"
 OUTPUT_MP4 = "final_stickman_short.mp4"
 STORYBOARD_JSON = "storyboard_test.json"
-
-STYLE_ANCHOR = (
-    "2D illustrated comic cartoon style in 9:16 vertical aspect ratio, round white cartoon heads "
-    "with expressive eyes, eyebrows, and mouths, thin black stick limbs, colored t-shirts, "
-    "rich atmospheric background with lighting, funny or ironic visual storytelling, crisp outlines, "
-    "no watermarks, no random text boxes."
-)
 
 
 def _clean_url(raw_url):
     return (raw_url or "").strip().lstrip("[").rstrip("]")
 
 
-# --- JSON HELPER ---
+# --- 1. GENERATE OR LOAD STORYBOARD ---
 def _parse_and_validate_storyboard(raw_text, past_topics):
     text = (raw_text or "").strip()
     if not text:
@@ -91,36 +73,24 @@ def _parse_and_validate_storyboard(raw_text, past_topics):
 
     max_scenes_env = (os.environ.get("N_SCENES") or "").strip()
     if max_scenes_env.isdigit():
-        n_scenes = max(1, int(max_scenes_env))
-        data["scenes"] = data["scenes"][:n_scenes]
+        data["scenes"] = data["scenes"][:max(1, int(max_scenes_env))]
 
     data.setdefault("title", f"{data['topic']} #Shorts")
     data.setdefault("description", f"{data['topic']}\n#Shorts #Stickman")
     data.setdefault("tags", ["stickman", "animation", "psychology", "shorts", "storytime"])
 
-    past_topics.append(data["topic"])
-    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(past_topics, f, indent=2)
+    if data["topic"] not in past_topics:
+        past_topics.append(data["topic"])
+        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(past_topics, f, indent=2)
 
     return data
-
-
-def _http_post_json(url, payload, headers, timeout=60):
-    clean_url = _clean_url(url)
-    data_bytes = json.dumps(payload).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", **headers}
-    req = urllib.request.Request(clean_url, data=data_bytes, headers=req_headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
 
 def _build_storyboard_prompt(past_topics):
     return f"""
     Create a viral, punchy 35-45 second Stickman / Cartoon Shorts script about human psychology, money habits, or clever life lessons.
     Avoid these already covered topics: {past_topics[-15:]}
-
-    For EACH scene, write a vivid visual description ("image_prompt") showing characters with round white heads,
-    thin black arms and legs, wearing t-shirts, inside a detailed scene setting that visually illustrates the joke or point.
 
     Return ONLY valid JSON with this exact schema:
     {{
@@ -131,7 +101,7 @@ def _build_storyboard_prompt(past_topics):
       "scenes": [
         {{
           "narration": "1-2 short spoken sentences for this scene.",
-          "image_prompt": "Detailed visual action and setting for this scene."
+          "image_prompt": "Short visual action description for Google Flow."
         }}
       ]
     }}
@@ -139,7 +109,6 @@ def _build_storyboard_prompt(past_topics):
     """
 
 
-# --- 1. GENERATE STORYBOARD (GEMINI FIRST -> GROQ -> OPENROUTER) ---
 def _try_gemini_storyboard(prompt):
     if not GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY not set")
@@ -147,42 +116,39 @@ def _try_gemini_storyboard(prompt):
         api_key=GEMINI_API_KEY,
         http_options=types.HttpOptions(timeout=30000),
     )
-    model_errors = []
+    errors = []
     for model_name in GEMINI_TEXT_MODELS:
-        if not model_name:
-            continue
         try:
-            response = client.models.generate_content(
+            resp = client.models.generate_content(
                 model=model_name,
                 contents=prompt,
                 config=types.GenerateContentConfig(response_mime_type="application/json"),
             )
-            txt = getattr(response, "text", None) or ""
+            txt = getattr(resp, "text", None) or ""
             if txt.strip():
                 return txt
         except Exception as exc:
-            model_errors.append(f"{model_name}: {exc}")
-    raise RuntimeError(" | ".join(model_errors) or "Gemini storyboard failed")
+            errors.append(f"{model_name}: {exc}")
+    raise RuntimeError(" | ".join(errors))
 
 
 def _try_openai_compatible_storyboard(url, api_key, model, prompt, extra_headers=None):
     if not api_key:
         raise RuntimeError(f"API key not set for {model}")
-    headers = {"Authorization": f"Bearer {api_key}", **(extra_headers or {})}
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", **(extra_headers or {})}
     payload = {
         "model": model,
         "temperature": 0.7,
         "response_format": {"type": "json_object"},
         "messages": [
-            {"role": "system", "content": "You are a helpful assistant that outputs strictly valid JSON."},
+            {"role": "system", "content": "Output strictly valid JSON."},
             {"role": "user", "content": prompt},
         ],
     }
-    res = _http_post_json(url, payload, headers, timeout=60)
-    choices = res.get("choices") or []
-    if not choices:
-        raise RuntimeError(f"No choices returned from {model}")
-    return choices[0].get("message", {}).get("content", "")
+    req = urllib.request.Request(_clean_url(url), data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return data["choices"][0]["message"]["content"]
 
 
 def generate_storyboard():
@@ -191,343 +157,228 @@ def generate_storyboard():
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             past_topics = json.load(f)
 
-    prompt = _build_storyboard_prompt(past_topics)
+    if os.path.exists(FIRST_VIDEO_JSON):
+        with open(FIRST_VIDEO_JSON, "r", encoding="utf-8") as f:
+            raw_first = f.read()
+        data = _parse_and_validate_storyboard(raw_first, past_topics)
+        print(f"    Loaded custom script from {FIRST_VIDEO_JSON}")
+        return data
 
+    prompt = _build_storyboard_prompt(past_topics)
     providers = [
         ("Gemini", lambda: _try_gemini_storyboard(prompt)),
         ("Groq", lambda: _try_openai_compatible_storyboard(
-            "[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)",
-            GROQ_API_KEY,
-            "llama-3.3-70b-versatile",
-            prompt,
+            "[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)", GROQ_API_KEY, "llama-3.3-70b-versatile", prompt
         )),
         ("OpenRouter", lambda: _try_openai_compatible_storyboard(
-            "[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)",
-            OPENROUTER_API_KEY,
-            "openrouter/free",
-            prompt,
-            extra_headers={"HTTP-Referer": "[https://github.com](https://github.com)", "X-Title": "Stickman Auto"},
+            "[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)", OPENROUTER_API_KEY, "openrouter/free", prompt,
+            extra_headers={"HTTP-Referer": "[https://github.com](https://github.com)", "X-Title": "Stickman Flow Auto"},
         )),
     ]
 
     errors = []
     for name, fn in providers:
         try:
-            raw_text = fn()
-            data = _parse_and_validate_storyboard(raw_text, past_topics)
+            data = _parse_and_validate_storyboard(fn(), past_topics)
             print(f"    Storyboard generated via {name}")
             return data
         except Exception as exc:
-            print(f"    [Storyboard {name} skipped] {exc}")
             errors.append(f"{name}: {exc}")
-
     raise RuntimeError("All storyboard providers failed: " + " | ".join(errors))
 
 
-# --- 2. GENERATE AUDIO PER SCENE (WITH FALLBACKS) ---
+# --- 2. GENERATE AUDIO ---
 def get_audio_duration(filepath):
     if not os.path.exists(filepath) or os.path.getsize(filepath) < 500:
         return 0.0
-    cmd = [
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", filepath
-    ]
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if result.returncode != 0:
+    cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", filepath]
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if res.returncode != 0:
         return 0.0
     try:
-        dur = float(result.stdout.strip())
+        dur = float(res.stdout.strip())
         return dur if math.isfinite(dur) and dur > 0.2 else 0.0
     except ValueError:
         return 0.0
 
 
-async def _try_edge_tts(text, out_mp3):
+async def synthesize_scene_audio(text, out_mp3):
     for attempt in range(3):
         try:
-            communicate = edge_tts.Communicate(text, VOICE, rate="+6%")
-            await communicate.save(out_mp3)
-            if get_audio_duration(out_mp3) > 0.3:
-                return "edge-tts"
-        except Exception as exc:
-            print(f"    [edge-tts retry {attempt + 1}] {exc}")
-        time.sleep(1.2)
-    return None
+            await edge_tts.Communicate(text, VOICE, rate="+6%").save(out_mp3)
+            dur = get_audio_duration(out_mp3)
+            if dur > 0.3:
+                return dur
+        except Exception:
+            time.sleep(1.0)
+    if gTTS is not None:
+        gTTS(text=text, lang="en", slow=False).save(out_mp3)
+        dur = get_audio_duration(out_mp3)
+        if dur > 0.3:
+            return dur
+    raise RuntimeError(f"Audio failed for: {text[:50]}")
 
 
-def _try_gtts(text, out_mp3):
-    if gTTS is None:
-        return None
-    try:
-        tts = gTTS(text=text, lang="en", slow=False)
-        tts.save(out_mp3)
-        if get_audio_duration(out_mp3) > 0.3:
-            return "gTTS"
-    except Exception as exc:
-        print(f"    [gTTS fallback failed] {exc}")
-    return None
+# --- 3. CAPTION OVERLAY + GOOGLE FLOW ASSET PICKER ---
+def _get_font(size=46):
+    for path in [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ]:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
 
 
-def _try_espeak_fallback(text, out_mp3):
-    wav_tmp = out_mp3 + ".wav"
-    try:
-        subprocess.run(["espeak", "-s", "165", "-w", wav_tmp, text], check=True)
-        subprocess.run([
-            "ffmpeg", "-y", "-i", wav_tmp,
-            "-c:a", "aac", "-b:a", "128k", out_mp3
-        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        if get_audio_duration(out_mp3) > 0.3:
-            return "espeak"
-    except Exception:
-        pass
-    finally:
-        if os.path.exists(wav_tmp):
-            os.remove(wav_tmp)
-    return None
+def _wrap_lines(draw, text, font, max_width):
+    words = (text or "").split()
+    lines, cur = [], ""
+    for w in words:
+        test = f"{cur} {w}".strip()
+        bbox = draw.textbbox((0, 0), test, font=font)
+        if bbox[2] - bbox[0] <= max_width:
+            cur = test
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines[:4]
 
 
-async def synthesize_scene_audio(text, out_mp3):
-    engine = await _try_edge_tts(text, out_mp3)
-    if not engine:
-        engine = _try_gtts(text, out_mp3)
-    if not engine:
-        engine = _try_espeak_fallback(text, out_mp3)
+def create_caption_overlay_png(narration_text, out_png):
+    overlay = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    font = _get_font(44)
+    lines = _wrap_lines(draw, narration_text, font, WIDTH - 180)
+    if not lines:
+        overlay.save(out_png)
+        return
 
-    duration = get_audio_duration(out_mp3)
-    if not engine or duration <= 0.2:
-        raise RuntimeError(f"Failed to synthesize valid audio for scene: {text[:60]}")
-
-    print(f"    Audio ready via {engine} ({duration:.2f}s)")
-    return duration
-
-
-# --- 3. GENERATE SCENE ILLUSTRATION (GEMINI FIRST -> POLLINATIONS -> HUGGING FACE -> PILLOW) ---
-def _save_resized_image_bytes(raw_bytes, out_png):
-    with open(out_png, "wb") as f:
-        f.write(raw_bytes)
-    img = Image.open(out_png).convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-    img.save(out_png)
-
-
-def _draw_comic_character(draw, cx, ground_y, shirt_color, mood="normal", arm_raise=False):
-    draw.line([(cx - 10, ground_y - 230), (cx - 75, ground_y)], fill=(20, 20, 20), width=16)
-    draw.line([(cx + 10, ground_y - 230), (cx + 75, ground_y)], fill=(20, 20, 20), width=16)
-
-    shoulder_y = ground_y - 395
-    if arm_raise:
-        draw.line([(cx - 85, shoulder_y), (cx - 175, shoulder_y - 120)], fill=(20, 20, 20), width=14)
-        draw.line([(cx + 85, shoulder_y), (cx + 175, shoulder_y - 95)], fill=(20, 20, 20), width=14)
-    else:
-        draw.line([(cx - 85, shoulder_y), (cx - 155, shoulder_y + 75)], fill=(20, 20, 20), width=14)
-        draw.line([(cx + 85, shoulder_y), (cx + 155, shoulder_y + 75)], fill=(20, 20, 20), width=14)
+    line_h = 60
+    box_h = len(lines) * line_h + 44
+    box_bottom = HEIGHT - 230  # YouTube Shorts player UI se upar safe zone
+    box_top = box_bottom - box_h
 
     draw.rounded_rectangle(
-        [cx - 90, ground_y - 425, cx + 90, ground_y - 225],
+        [60, box_top, WIDTH - 60, box_bottom],
         radius=26,
-        fill=shirt_color,
-        outline=(20, 20, 20),
-        width=10,
+        fill=(10, 14, 24, 205),
+        outline=(255, 215, 64, 235),
+        width=4,
     )
 
-    head_cy = ground_y - 535
-    r = 95
-    draw.ellipse([cx - r, head_cy - r, cx + r, head_cy + r], fill=(255, 255, 255), outline=(20, 20, 20), width=12)
-
-    draw.ellipse([cx - 42, head_cy - 22, cx - 16, head_cy + 4], fill=(20, 20, 20))
-    draw.ellipse([cx + 16, head_cy - 22, cx + 42, head_cy + 4], fill=(20, 20, 20))
-
-    if mood == "shocked":
-        draw.line([(cx - 48, head_cy - 44), (cx - 14, head_cy - 54)], fill=(20, 20, 20), width=7)
-        draw.line([(cx + 14, head_cy - 54), (cx + 48, head_cy - 44)], fill=(20, 20, 20), width=7)
-        draw.ellipse([cx - 22, head_cy + 24, cx + 22, head_cy + 62], fill=(20, 20, 20))
-    elif mood == "thinking":
-        draw.line([(cx - 48, head_cy - 42), (cx - 14, head_cy - 36)], fill=(20, 20, 20), width=7)
-        draw.line([(cx + 14, head_cy - 52), (cx + 48, head_cy - 36)], fill=(20, 20, 20), width=7)
-        draw.line([(cx - 26, head_cy + 42), (cx + 26, head_cy + 36)], fill=(20, 20, 20), width=7)
-    else:
-        draw.line([(cx - 48, head_cy - 40), (cx - 14, head_cy - 40)], fill=(20, 20, 20), width=7)
-        draw.line([(cx + 14, head_cy - 40), (cx + 48, head_cy - 40)], fill=(20, 20, 20), width=7)
-        draw.arc([cx - 34, head_cy + 12, cx + 34, head_cy + 52], 10, 170, fill=(20, 20, 20), width=8)
-
-
-def _fallback_scene_image(scene_text, out_png, scene_idx=0):
-    palettes = [
-        ((24, 32, 56), (42, 56, 92), (255, 196, 36), (72, 185, 255)),
-        ((32, 26, 52), (58, 46, 88), (255, 118, 94), (96, 224, 168)),
-        ((22, 42, 48), (38, 72, 82), (255, 206, 64), (255, 138, 101)),
-    ]
-    bg_top, bg_bot, shirt1, shirt2 = palettes[scene_idx % len(palettes)]
-
-    img = Image.new("RGB", (WIDTH, HEIGHT), bg_top)
-    draw = ImageDraw.Draw(img)
-
-    draw.rectangle([0, 920, WIDTH, HEIGHT], fill=bg_bot)
-    draw.rectangle([28, 28, WIDTH - 28, HEIGHT - 28], outline=(245, 248, 255), width=8)
-
-    ground_y = 1320
-    draw.rectangle([60, ground_y, WIDTH - 60, ground_y + 18], fill=(235, 240, 250))
-
-    moods = ["normal", "thinking", "shocked"]
-    mood = moods[scene_idx % len(moods)]
-    _draw_comic_character(draw, WIDTH // 2 - 170, ground_y, shirt1, mood=mood, arm_raise=(scene_idx % 2 == 0))
-    _draw_comic_character(draw, WIDTH // 2 + 170, ground_y, shirt2, mood="normal", arm_raise=(scene_idx % 2 == 1))
-
-    draw.rounded_rectangle([70, 1410, WIDTH - 70, 1760], radius=28, fill=(16, 20, 34), outline=(255, 255, 255), width=4)
-
-    try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 40)
-    except Exception:
-        font = ImageFont.load_default()
-
-    words = scene_text.split()
-    lines, current = [], ""
-    for w in words:
-        test = f"{current} {w}".strip()
-        bbox = draw.textbbox((0, 0), test, font=font)
-        if bbox[2] - bbox[0] <= WIDTH - 220:
-            current = test
-        else:
-            if current:
-                lines.append(current)
-            current = w
-    if current:
-        lines.append(current)
-
-    y = 1455
-    for line in lines[:4]:
+    y = box_top + 22
+    for line in lines:
         bbox = draw.textbbox((0, 0), line, font=font)
-        w = bbox[2] - bbox[0]
-        draw.text(((WIDTH - w) // 2, y), line, font=font, fill=(255, 255, 255))
-        y += 62
+        tw = bbox[2] - bbox[0]
+        x = (WIDTH - tw) // 2
+        draw.text((x + 3, y + 3), line, font=font, fill=(0, 0, 0, 230))
+        draw.text((x, y), line, font=font, fill=(255, 255, 255, 255))
+        y += line_h
 
-    img.save(out_png)
-
-
-def _try_gemini_image(full_prompt, out_png):
-    if not GEMINI_API_KEY:
-        raise RuntimeError("GEMINI_API_KEY not set")
-    client = genai.Client(
-        api_key=GEMINI_API_KEY,
-        http_options=types.HttpOptions(timeout=35000),
-    )
-    last_err = "No image inline_data returned by Gemini"
-    for model_name in GEMINI_IMAGE_MODELS:
-        if not model_name:
-            continue
-        try:
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=full_prompt,
-                config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
-            )
-            for cand in (getattr(resp, "candidates", None) or []):
-                content = getattr(cand, "content", None)
-                for part in (getattr(content, "parts", None) or []):
-                    inline_data = getattr(part, "inline_data", None)
-                    if inline_data and getattr(inline_data, "data", None):
-                        _save_resized_image_bytes(inline_data.data, out_png)
-                        return model_name
-            last_err = f"{model_name}: no inline_data"
-        except Exception as exc:
-            last_err = f"{model_name}: {exc}"
-    raise RuntimeError(last_err)
+    overlay.save(out_png)
 
 
-def _try_pollinations_image(full_prompt, out_png, seed=42):
-    encoded_prompt = urllib.parse.quote(full_prompt[:900])
-    url = _clean_url(
-        f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded_prompt}?width={WIDTH}&height={HEIGHT}&seed={seed}&nologo=true"
-    )
-    headers = {"User-Agent": "Mozilla/5.0"}
-    if POLLINATIONS_API_KEY:
-        headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY.strip()}"
-    req = urllib.request.Request(url, headers=headers, method="GET")
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        img_bytes = resp.read()
-    if not img_bytes or len(img_bytes) < 2000:
-        raise RuntimeError("Pollinations returned empty or tiny image")
-    _save_resized_image_bytes(img_bytes, out_png)
-    return "Pollinations"
+def _list_flow_assets(folder_path):
+    if not folder_path or not os.path.isdir(folder_path):
+        return []
+    valid_exts = (".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov", ".webm")
+    files = []
+    for name in sorted(os.listdir(folder_path)):
+        full = os.path.join(folder_path, name)
+        if os.path.isfile(full) and name.lower().endswith(valid_exts):
+            files.append(full)
+    return files
 
 
-def _try_huggingface_image(full_prompt, out_png):
-    if InferenceClient is None:
-        return None
-    hf_token = (HF_API_KEY or "").strip()
-    if not hf_token:
-        raise RuntimeError("HF_TOKEN not set")
-    client = InferenceClient(
-        provider=HF_PROVIDER,
-        api_key=hf_token,
-    )
-    img = client.text_to_image(
-        full_prompt[:950],
-        model=HF_IMAGE_MODEL,
-    )
-    if img is None:
-        raise RuntimeError("Hugging Face returned no image")
-    img = img.convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-    img.save(out_png)
-    return f"HuggingFace ({HF_PROVIDER}/{HF_IMAGE_MODEL})"
+def resolve_scene_asset(scene, scene_idx, tmp_dir, flow_files):
+    chosen = None
+    target_tokens = [f"scene_{scene_idx + 1}", f"scene{scene_idx + 1}", f"scene_{scene_idx}", f"scene{scene_idx}"]
+    for path in flow_files:
+        base_no_ext = os.path.splitext(os.path.basename(path))[0].lower()
+        if any(tok in base_no_ext for tok in target_tokens):
+            chosen = path
+            break
+
+    if not chosen and flow_files:
+        chosen = flow_files[scene_idx % len(flow_files)]
+
+    if chosen:
+        ext = os.path.splitext(chosen)[1].lower()
+        if ext in (".mp4", ".mov", ".webm"):
+            print(f"    Using Google Flow clip: {os.path.basename(chosen)}")
+            return ("video", chosen)
+        out_png = os.path.join(tmp_dir, f"bg_{scene_idx}.png")
+        img = Image.open(chosen).convert("RGB").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        img.save(out_png)
+        print(f"    Using Google Flow image: {os.path.basename(chosen)}")
+        return ("image", out_png)
+
+    bg_colors = [(22, 30, 52), (32, 26, 48), (20, 40, 46)]
+    out_png = os.path.join(tmp_dir, f"bg_{scene_idx}.png")
+    Image.new("RGB", (WIDTH, HEIGHT), bg_colors[scene_idx % len(bg_colors)]).save(out_png)
+    print(f"    No file in '{FLOW_DIR}', used clean background")
+    return ("image", out_png)
 
 
-def generate_scene_image(scene, out_png, scene_idx=0):
-    scene_desc = scene.get("image_prompt") or scene.get("narration", "")
-    full_prompt = f"{STYLE_ANCHOR} Scene action: {scene_desc}"
-
-    image_providers = [
-        ("Gemini Image", lambda: _try_gemini_image(full_prompt, out_png)),
-        ("Pollinations", lambda: _try_pollinations_image(full_prompt, out_png, seed=100 + scene_idx)),
-        ("Hugging Face", lambda: _try_huggingface_image(full_prompt, out_png)),
-    ]
-
-    for name, fn in image_providers:
-        try:
-            used = fn()
-            if used:
-                print(f"    Scene image ready via {used}")
-                return
-        except Exception as exc:
-            print(f"    [{name} fallback] {exc}")
-
-    _fallback_scene_image(scene_desc, out_png, scene_idx=scene_idx)
-    print("    Scene image ready via fallback renderer")
-
-
-# --- 4. ASSEMBLE FULL VIDEO WITH MOTION + AUDIO ---
+# --- 4. ASSEMBLE VIDEO WITH SUBTITLES ---
 async def build_video(storyboard, output_mp4):
     tmp_dir = tempfile.mkdtemp()
     segment_files = []
+    flow_files = _list_flow_assets(FLOW_DIR)
+    print(f"    Flow assets found in '{FLOW_DIR}': {len(flow_files)}")
 
     try:
         for idx, scene in enumerate(storyboard["scenes"]):
             print(f"  Scene {idx + 1}/{len(storyboard['scenes'])}:")
             audio_path = os.path.join(tmp_dir, f"scene_{idx}.mp3")
-            img_path = os.path.join(tmp_dir, f"scene_{idx}.png")
+            caption_png = os.path.join(tmp_dir, f"cap_{idx}.png")
+            seg_mp4 = os.path.join(tmp_dir, f"seg_{idx}.mp4")
 
             audio_dur = await synthesize_scene_audio(scene["narration"], audio_path)
             duration = audio_dur + 0.35
             total_frames = max(1, int(duration * FPS))
 
-            generate_scene_image(scene, img_path, scene_idx=idx)
+            create_caption_overlay_png(scene["narration"], caption_png)
+            kind, asset_path = resolve_scene_asset(scene, idx, tmp_dir, flow_files)
 
-            zoom_expr = "min(zoom+0.0008,1.12)" if idx % 2 == 0 else "if(eq(on,1),1.10,max(zoom-0.0007,1.0))"
-            seg_mp4 = os.path.join(tmp_dir, f"seg_{idx}.mp4")
-
-            subprocess.run([
-                "ffmpeg", "-y",
-                "-loop", "1", "-i", img_path,
-                "-i", audio_path,
-                "-vf", (
-                    f"scale={WIDTH * 2}:{HEIGHT * 2},"
-                    f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-                    f"d={total_frames}:s={WIDTH}x{HEIGHT}:fps={FPS},"
-                    f"format=yuv420p"
-                ),
-                "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-                "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
-                "-shortest", seg_mp4
-            ], check=True)
+            if kind == "video":
+                subprocess.run([
+                    "ffmpeg", "-y",
+                    "-stream_loop", "-1", "-i", asset_path,
+                    "-loop", "1", "-i", caption_png,
+                    "-i", audio_path,
+                    "-filter_complex", (
+                        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+                        f"crop={WIDTH}:{HEIGHT},fps={FPS}[bg];"
+                        f"[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]"
+                    ),
+                    "-map", "[v]", "-map", "2:a",
+                    "-t", f"{duration:.2f}",
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+                    "-shortest", seg_mp4
+                ], check=True)
+            else:
+                zoom_expr = "min(zoom+0.0007,1.10)" if idx % 2 == 0 else "if(eq(on,1),1.08,max(zoom-0.0006,1.0))"
+                subprocess.run([
+                    "ffmpeg", "-y",
+                    "-loop", "1", "-i", asset_path,
+                    "-loop", "1", "-i", caption_png,
+                    "-i", audio_path,
+                    "-filter_complex", (
+                        f"[0:v]scale={WIDTH * 2}:{HEIGHT * 2},"
+                        f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                        f"d={total_frames}:s={WIDTH}x{HEIGHT}:fps={FPS}[bg];"
+                        f"[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]"
+                    ),
+                    "-map", "[v]", "-map", "2:a",
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+                    "-shortest", seg_mp4
+                ], check=True)
             segment_files.append(seg_mp4)
 
         concat_txt = os.path.join(tmp_dir, "concat.txt")
@@ -539,7 +390,6 @@ async def build_video(storyboard, output_mp4):
             "ffmpeg", "-y", "-f", "concat", "-safe", "0",
             "-i", concat_txt, "-c", "copy", output_mp4
         ], check=True)
-
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -555,7 +405,6 @@ def upload_to_youtube(video_path, storyboard):
         scopes=[_clean_url("[https://www.googleapis.com/auth/youtube.upload](https://www.googleapis.com/auth/youtube.upload)")]
     )
     youtube = build("youtube", "v3", credentials=creds)
-
     body = {
         "snippet": {
             "title": storyboard["title"][:100],
@@ -568,28 +417,26 @@ def upload_to_youtube(video_path, storyboard):
             "selfDeclaredMadeForKids": False
         }
     }
-
     media = MediaFileUpload(video_path, chunksize=-1, resumable=True, mimetype="video/mp4")
-    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
-    response = request.execute()
+    response = youtube.videos().insert(part="snippet,status", body=body, media_body=media).execute()
     print(f"Uploaded successfully! Video ID: {response['id']} ({PRIVACY_STATUS})")
 
 
 async def main():
-    print("1. Generating storyboard & scene prompts...")
+    print("1. Loading/Generating storyboard...")
     storyboard = generate_storyboard()
     print(f"Topic: {storyboard['topic']}")
     with open(STORYBOARD_JSON, "w", encoding="utf-8") as f:
         json.dump(storyboard, f, indent=2, ensure_ascii=False)
 
-    print("2. Generating scene visuals, voiceover & motion video...")
+    print("2. Building video from Google Flow folder + voiceover + captions...")
     await build_video(storyboard, OUTPUT_MP4)
 
     if ENABLE_YOUTUBE_UPLOAD:
         print("3. Uploading to YouTube...")
         upload_to_youtube(OUTPUT_MP4, storyboard)
     else:
-        print("3. Skipping YouTube upload (ENABLE_YOUTUBE_UPLOAD=False). Test video ready.")
+        print("3. Skipping YouTube upload (ENABLE_YOUTUBE_UPLOAD=false). Test video ready.")
 
 
 if __name__ == "__main__":
