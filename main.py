@@ -615,7 +615,7 @@ async def main():
     with open(STORYBOARD_JSON, "w", encoding="utf-8") as f:
         json.dump(storyboard, f, indent=2, ensure_ascii=False)
 
-    print("2. Building video from Google Flow folder + voiceover + captions...")
+    print("2. Building Urdu Stickman cartoon with character dialogue (no captions or background music)...")
     await build_video(storyboard, OUTPUT_MP4)
 
     if ENABLE_YOUTUBE_UPLOAD and os.environ.get("ALLOW_YOUTUBE_UPLOAD", "false").strip().lower() == "true":
