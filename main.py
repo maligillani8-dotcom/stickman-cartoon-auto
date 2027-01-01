@@ -380,77 +380,132 @@ def resolve_scene_asset(scene, scene_idx, tmp_dir, flow_files):
 
 # --- 4A. REFERENCE-STYLE CARTOON BACKGROUND + RIG ANIMATION ---
 def make_cartoon_background(scene, scene_idx):
-    """Draw a complete scene-specific set; indoor scenes contain no outdoor sky or grass."""
+    """Draw a detailed, scene-specific cartoon set with a clear horizon and foreground props."""
     from rig import FW, FH
     kind = (scene.get("background") or "park").lower()
-    indoor = kind in {"supermarket","office","bedroom","kitchen","gym","school"}
-    bg = Image.new("RGBA",(FW,FH),(225,230,235,255))
-    d = ImageDraw.Draw(bg,"RGBA")
+    indoor = kind in {"supermarket", "office", "bedroom", "kitchen", "gym", "school"}
+    bg = Image.new("RGBA", (FW, FH), (225, 230, 235, 255))
+    d = ImageDraw.Draw(bg, "RGBA")
     if indoor:
-        walls = {"supermarket":(195,220,235),"office":(205,215,225),"bedroom":(95,85,145),
-                 "kitchen":(225,230,220),"gym":(95,105,125),"school":(215,225,235)}
-        floors = {"supermarket":(205,190,170),"office":(145,125,105),"bedroom":(110,90,135),
-                  "kitchen":(205,195,175),"gym":(85,90,100),"school":(175,160,135)}
-        d.rectangle((0,0,FW,900),fill=walls[kind]+(255,))
-        d.rectangle((0,900,FW,FH),fill=floors[kind]+(255,))
-        d.rectangle((0,0,FW,75),fill=(175,185,200,255))
-        d.line((0,900,FW,900),fill=(65,65,75,255),width=7)
-        for x in range(0,FW,120):
-            d.line((x,900,x-70,FH),fill=(145,135,125,130),width=3)
-        for y in (1000,1110,1220):
-            d.line((0,y,FW,y),fill=(145,135,125,110),width=3)
+        walls = {"supermarket": (190, 218, 235), "office": (196, 211, 226), "bedroom": (112, 105, 160), "kitchen": (232, 226, 207), "gym": (92, 105, 124), "school": (214, 224, 235)}
+        floors = {"supermarket": (196, 177, 151), "office": (145, 126, 108), "bedroom": (100, 83, 132), "kitchen": (202, 188, 164), "gym": (72, 79, 91), "school": (166, 145, 119)}
+        d.rectangle((0, 0, FW, 900), fill=walls.get(kind, (205, 215, 225)) + (255,))
+        d.rectangle((0, 900, FW, FH), fill=floors.get(kind, (155, 140, 125)) + (255,))
+        d.rectangle((0, 0, FW, 34), fill=(255, 255, 255, 45))
+        d.line((0, 900, FW, 900), fill=(55, 55, 65, 210), width=6)
+        for x in range(-250, FW + 250, 145):
+            d.line((FW // 2, 900, x, FH), fill=(255, 255, 255, 34), width=2)
+        for x in (145, 360, 575):
+            d.rounded_rectangle((x - 48, 55, x + 48, 78), radius=10, fill=(255, 250, 215, 190))
+            d.ellipse((x - 65, 68, x + 65, 105), fill=(255, 245, 190, 24))
     else:
-        d.rectangle((0,0,FW,850),fill=(65,155,220,255))
-        for n in range(34):
-            x=(n*131+scene_idx*17)%FW; y=(n*71+29)%700
-            d.ellipse((x,y,x+4,y+4),fill=(255,245,190,255))
-        d.ellipse((520,75,625,180),fill=(255,232,145,255))
-        d.rectangle((0,850,FW,FH),fill=(30,175,65,255))
-    if kind=="supermarket":
-        for y in (360,535,710):
-            d.rectangle((25,y,695,y+18),fill=(105,65,42,255),outline=(45,35,30,255),width=4)
-            for j in range(9):
-                x=42+j*72
-                col=[(235,75,65,255),(255,190,40,255),(55,145,220,255),(65,180,95,255)][(j+scene_idx)%4]
-                d.rounded_rectangle((x,y-105,x+45,y),radius=7,fill=col,outline=(35,45,55,255),width=4)
-        d.rectangle((0,825,FW,900),fill=(165,145,125,255))
-        d.rectangle((0,90,FW,160),fill=(185,35,45,255),outline=(50,30,30,255),width=5)
-        d.text((FW//2,108),"SUPERMARKET",anchor="mm",fill=(255,255,255,255))
-    elif kind=="office":
-        d.rectangle((60,430,660,465),fill=(105,65,42,255))
-        d.rectangle((90,465,120,820),fill=(105,65,42,255)); d.rectangle((600,465,630,820),fill=(105,65,42,255))
-        d.rectangle((250,230,520,405),fill=(35,45,65,255),outline=(20,25,35,255),width=9)
-        d.rectangle((268,248,502,385),fill=(90,180,225,255))
-    elif kind=="bedroom":
-        d.rectangle((100,650,650,875),fill=(90,60,130,255),outline=(35,25,50,255),width=8)
-        d.rectangle((125,590,340,740),fill=(245,235,215,255),outline=(45,35,45,255),width=6)
-        d.rectangle((340,735,640,865),fill=(45,130,175,255))
-        d.rectangle((35,180,245,430),fill=(45,65,115,255),outline=(30,30,55,255),width=8)
-        d.ellipse((175,205,225,255),fill=(255,230,150,255))
-    elif kind=="kitchen":
-        d.rectangle((0,500,FW,535),fill=(100,65,45,255))
-        for x in (35,180,325,470,615):
-            d.rectangle((x,260,x+110,500),fill=(230,235,225,255),outline=(80,85,90,255),width=6)
-        d.rectangle((75,680,645,745),fill=(90,90,100,255))
-        d.rectangle((100,745,130,900),fill=(75,75,85,255)); d.rectangle((590,745,620,900),fill=(75,75,85,255))
-    elif kind=="gym":
-        d.rectangle((70,760,650,810),fill=(45,45,55,255))
-        for x in (150,560):
-            d.rectangle((x-18,620,x+18,850),fill=(35,35,45,255))
-            d.ellipse((x-55,600,x-15,690),fill=(35,35,45,255)); d.ellipse((x+15,600,x+55,690),fill=(35,35,45,255))
-        d.rectangle((500,210,675,500),fill=(30,40,50,255))
-    elif kind=="school":
-        for x in (50,250,450):
-            d.rectangle((x,250,x+170,540),fill=(70,125,175,255),outline=(35,45,65,255),width=7)
-            d.line((x+85,250,x+85,540),fill=(35,45,65,255),width=5)
-        d.rectangle((150,620,570,670),fill=(105,65,42,255))
+        d.rectangle((0, 0, FW, 850), fill=(88, 166, 220, 255))
+        d.rectangle((0, 0, FW, 300), fill=(112, 190, 235, 255))
+        d.ellipse((520, 82, 635, 197), fill=(255, 230, 155, 255))
+        d.ellipse((540, 68, 655, 185), fill=(112, 190, 235, 110))
+        d.polygon([(0, 720), (130, 475), (265, 720), (420, 440), (610, 720), (720, 520), (720, 880), (0, 880)], fill=(82, 132, 157, 255))
+        d.polygon([(0, 805), (150, 630), (300, 820), (500, 610), (720, 810), (720, 900), (0, 900)], fill=(55, 111, 91, 255))
+        d.rectangle((0, 850, FW, FH), fill=(54, 150, 76, 255))
+        for n in range(65):
+            x = (n * 97 + scene_idx * 19) % FW
+            y = 860 + ((n * 43) % 390)
+            d.line((x, y, x + 5, y - 13), fill=(30, 115, 56, 170), width=3)
+    if kind == "supermarket":
+        d.rectangle((18, 300, 702, 790), fill=(215, 229, 238, 90))
+        for y in (380, 545, 710):
+            d.rectangle((20, y, 700, y + 20), fill=(105, 68, 45, 255), outline=(55, 42, 34, 255), width=4)
+            for j in range(10):
+                x = 35 + j * 65
+                col = [(235, 75, 65, 255), (255, 190, 40, 255), (55, 145, 220, 255), (65, 180, 95, 255)][(j + scene_idx) % 4]
+                d.rounded_rectangle((x, y - 88, x + 42, y - 2), radius=7, fill=col, outline=(45, 50, 55, 255), width=3)
+                d.line((x + 7, y - 67, x + 35, y - 67), fill=(255, 255, 255, 170), width=3)
+        d.rectangle((0, 825, FW, 900), fill=(165, 145, 125, 255))
+        d.rectangle((0, 105, FW, 175), fill=(185, 35, 45, 255), outline=(70, 30, 30, 255), width=5)
+        d.text((FW // 2, 140), "SUPERMARKET", anchor="mm", fill=(255, 255, 255, 255), stroke_width=1, stroke_fill=(80, 20, 20, 255))
+        d.rectangle((545, 785, 690, 880), fill=(85, 95, 105, 255), outline=(40, 45, 50, 255), width=5)
+        d.rectangle((565, 800, 670, 835), fill=(90, 190, 205, 255))
+        d.rectangle((560, 845, 675, 860), fill=(235, 190, 65, 255))
+    elif kind == "office":
+        d.rectangle((45, 180, 275, 440), fill=(75, 145, 195, 255), outline=(55, 65, 80, 255), width=10)
+        d.line((160, 185, 160, 435), fill=(225, 235, 240, 255), width=8)
+        d.line((50, 310, 270, 310), fill=(225, 235, 240, 255), width=8)
+        d.rectangle((490, 190, 675, 790), fill=(130, 95, 72, 255), outline=(65, 45, 35, 255), width=9)
+        d.ellipse((635, 485, 653, 503), fill=(245, 195, 65, 255))
+        d.rectangle((75, 625, 490, 665), fill=(112, 70, 45, 255))
+        d.rectangle((105, 665, 135, 875), fill=(90, 58, 40, 255))
+        d.rectangle((430, 665, 460, 875), fill=(90, 58, 40, 255))
+        d.rounded_rectangle((210, 445, 400, 610), radius=12, fill=(35, 43, 57, 255), outline=(18, 24, 32, 255), width=8)
+        d.rectangle((225, 460, 385, 585), fill=(85, 170, 210, 255))
+        d.line((305, 585, 305, 620), fill=(35, 43, 57, 255), width=10)
+        d.rectangle((260, 620, 350, 632), fill=(55, 62, 72, 255))
+        d.rectangle((150, 585, 195, 615), fill=(245, 235, 205, 255))
+    elif kind == "bedroom":
+        d.rectangle((35, 170, 270, 455), fill=(42, 60, 112, 255), outline=(28, 30, 60, 255), width=9)
+        d.line((152, 175, 152, 450), fill=(195, 205, 225, 255), width=6)
+        d.line((40, 310, 265, 310), fill=(195, 205, 225, 255), width=6)
+        d.rectangle((100, 685, 675, 900), fill=(95, 55, 130, 255), outline=(40, 25, 65, 255), width=8)
+        d.rectangle((120, 610, 360, 755), fill=(242, 232, 210, 255), outline=(65, 45, 60, 255), width=6)
+        d.rectangle((350, 770, 650, 885), fill=(48, 125, 170, 255))
+        d.rectangle((445, 735, 570, 810), fill=(115, 75, 55, 255))
+        d.rectangle((455, 655, 560, 735), fill=(115, 75, 55, 255))
+        d.rectangle((470, 675, 545, 710), fill=(30, 38, 50, 255))
+        d.text((507, 692), "7:00", anchor="mm", fill=(255, 245, 185, 255))
+        d.ellipse((80, 620, 145, 685), fill=(255, 205, 90, 255))
+        d.rectangle((108, 575, 117, 625), fill=(70, 50, 40, 255))
+        d.polygon([(70, 580), (150, 580), (135, 540), (85, 540)], fill=(255, 205, 90, 255))
+    elif kind == "kitchen":
+        for x in (25, 190, 355, 520):
+            d.rectangle((x, 260, x + 145, 490), fill=(232, 235, 225, 255), outline=(105, 110, 105, 255), width=6)
+            d.line((x + 72, 265, x + 72, 485), fill=(175, 180, 170, 255), width=4)
+            d.ellipse((x + 58, 365, x + 68, 375), fill=(80, 85, 90, 255))
+        for y in (515, 565):
+            d.line((0, y, FW, y), fill=(150, 155, 145, 110), width=3)
+        d.rectangle((0, 610, FW, 660), fill=(105, 70, 50, 255))
+        d.rectangle((0, 660, FW, 715), fill=(185, 185, 190, 255))
+        d.rectangle((55, 715, 235, 895), fill=(55, 60, 70, 255), outline=(30, 35, 45, 255), width=7)
+        d.rectangle((72, 735, 218, 820), fill=(25, 30, 38, 255))
+        d.rectangle((255, 715, 465, 895), fill=(205, 215, 220, 255), outline=(95, 105, 110, 255), width=7)
+        d.rectangle((275, 735, 445, 875), fill=(75, 115, 145, 255))
+        d.rectangle((520, 700, 680, 895), fill=(185, 205, 210, 255), outline=(95, 105, 110, 255), width=7)
+        d.line((535, 795, 665, 795), fill=(95, 105, 110, 255), width=5)
+    elif kind == "gym":
+        d.rectangle((35, 180, 685, 590), fill=(42, 55, 70, 255), outline=(25, 30, 40, 255), width=10)
+        d.rectangle((50, 195, 670, 575), fill=(95, 135, 155, 100))
+        d.line((360, 195, 360, 575), fill=(210, 220, 225, 90), width=5)
+        d.rectangle((70, 775, 650, 825), fill=(35, 40, 50, 255))
+        d.rectangle((110, 825, 145, 900), fill=(35, 40, 50, 255))
+        d.rectangle((575, 825, 610, 900), fill=(35, 40, 50, 255))
+        for x in (145, 575):
+            d.rectangle((x - 12, 620, x + 12, 835), fill=(35, 35, 45, 255))
+            d.ellipse((x - 55, 600, x - 10, 690), fill=(35, 35, 45, 255))
+            d.ellipse((x + 10, 600, x + 55, 690), fill=(35, 35, 45, 255))
+        d.rectangle((265, 845, 455, 875), fill=(55, 60, 70, 255))
+    elif kind == "school":
+        d.rectangle((35, 180, 270, 470), fill=(85, 150, 195, 255), outline=(45, 55, 70, 255), width=9)
+        d.line((152, 185, 152, 465), fill=(225, 235, 240, 255), width=6)
+        d.rectangle((330, 180, 690, 500), fill=(35, 85, 65, 255), outline=(70, 55, 40, 255), width=10)
+        d.line((370, 275, 625, 275), fill=(235, 235, 215, 200), width=5)
+        d.line((390, 335, 570, 335), fill=(235, 235, 215, 200), width=5)
+        d.rectangle((125, 650, 600, 690), fill=(110, 70, 45, 255))
+        d.rectangle((155, 690, 185, 880), fill=(85, 55, 38, 255))
+        d.rectangle((540, 690, 570, 880), fill=(85, 55, 38, 255))
+        for x, col in ((210, (220, 75, 65, 255)), (255, (65, 130, 210, 255)), (300, (235, 185, 55, 255))):
+            d.rectangle((x, 615, x + 36, 650), fill=col)
     else:
-        for x,h in ((0,450),(150,520),(500,480),(610,390)):
-            d.polygon([(x,850-h),(x+115,850-h-90),(x+230,850)],fill=(65,105,150,255),outline=(35,55,75,255))
-        for x in (65,640):
-            d.rectangle((x-8,690,x+8,860),fill=(100,60,30,255))
-            d.polygon([(x,520),(x-65,735),(x+65,735)],fill=(10,105,65,255),outline=(15,55,40,255))
+        for x, h in ((35, 430), (170, 520), (520, 475), (650, 390)):
+            d.rectangle((x - 8, 700, x + 8, 875), fill=(100, 65, 35, 255))
+            d.polygon([(x, 850 - h), (x - 75, 760), (x + 75, 760)], fill=(20, 115, 70, 255), outline=(15, 65, 45, 255))
+        if kind == "street":
+            d.rectangle((0, 825, FW, 900), fill=(105, 110, 118, 255))
+            d.line((0, 862, FW, 862), fill=(240, 220, 120, 230), width=5)
+            for x in (100, 600):
+                d.rectangle((x, 400, x + 95, 820), fill=(170, 125, 90, 255), outline=(80, 65, 55, 255), width=6)
+                d.rectangle((x + 12, 425, x + 83, 535), fill=(105, 175, 210, 255))
+                d.rectangle((x + 12, 565, x + 83, 675), fill=(105, 175, 210, 255))
+        else:
+            d.ellipse((65, 770, 155, 810), fill=(245, 220, 95, 255))
     return bg
+
 def _scene_actors(scene_idx, scene, dialogue_turns):
     from rig import make_spec
     action = scene.get("action") or ["walk","point","surprised","run","laugh"][scene_idx % 5]
