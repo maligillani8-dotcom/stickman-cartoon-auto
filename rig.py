@@ -47,21 +47,29 @@ def pose_for(action: str, t: float, mood: str = None) -> dict:
         ph = t * 2 * pi / 0.8
         p.update(ll_u=30 * s(ph), rl_u=-30 * s(ph),
                  ll_l=-50 * max(0, c(ph)), rl_l=-50 * max(0, -c(ph)),
-                 la_u=-28 * s(ph), ra_u=28 * s(ph), la_l=18, ra_l=18, lean=5)
+                 la_u=-28 * s(ph), ra_u=28 * s(ph), la_l=18, ra_l=18,
+                 lean=5 + 1.8 * s(ph * 2))
     elif action == "run":
         ph = t * 2 * pi / 0.5
         p.update(ll_u=50 * s(ph), rl_u=-50 * s(ph),
                  ll_l=-100 * max(0, c(ph)), rl_l=-100 * max(0, -c(ph)),
                  la_u=-55 * s(ph), ra_u=55 * s(ph), la_l=85, ra_l=85,
-                 lean=16, lift=8 * abs(s(ph)))
+                 lean=16 + 2 * s(ph), lift=8 * abs(s(ph)))
     elif action == "sneak":
         ph = t * 2 * pi / 1.2
-        p.update(ll_u=22 + 16 * s(ph), rl_u=22 - 16 * s(ph), ll_l=-45, rl_l=-45,
-                 la_u=-15, ra_u=20, la_l=40, ra_l=40, lean=22, head=-12, mood="smug")
+        p.update(ll_u=22 + 16 * s(ph), rl_u=22 - 16 * s(ph),
+                 ll_l=-45, rl_l=-45, la_u=-15, ra_u=20,
+                 la_l=40 + 5 * s(ph), ra_l=40 - 5 * s(ph),
+                 lean=22 + 2 * s(ph), head=-12, mood="smug")
     elif action == "wave":
-        p.update(ra_u=155, ra_l=30 * s(t * 11), la_u=-6, la_l=10, ll_u=3, rl_u=-3)
+        p.update(ra_u=150 + 7 * s(t * 2.2), ra_l=28 * s(t * 9),
+                 la_u=-8, la_l=12, ll_u=2 * s(t * 2), rl_u=-2 * s(t * 2))
     elif action == "point":
-        p.update(ra_u=92, ra_l=0, la_u=-6, la_l=12, lean=3, ll_u=3, rl_u=-3, mood="smug")
+        gesture = 0.5 + 0.5 * s(t * 2.8)
+        p.update(ra_u=88 + 8 * gesture, ra_l=3, la_u=-12 + 3 * s(t * 2),
+                 la_l=16, lean=4 + 2 * s(t * 2.8),
+                 ll_u=2 * s(t * 2), rl_u=-2 * s(t * 2), head=-3 * s(t * 2.8),
+                 mood="smug")
     elif action == "dig":
         ph = t * 2 * pi / 1.1
         p.update(lean=22 + 12 * s(ph), ra_u=40, ra_l=30, la_u=25, la_l=35,
@@ -69,38 +77,55 @@ def pose_for(action: str, t: float, mood: str = None) -> dict:
                  shovel_a=20 + 22 * max(0, s(ph)))
     elif action == "sit":
         sip = 0.5 + 0.5 * s(t * 2 * pi / 2.6)
-        p.update(lean=-18, ll_u=88, ll_l=-88, rl_u=84, rl_l=-84, la_u=38, la_l=14,
-                 ra_u=48, ra_l=55 + 55 * sip, head=8, chair=True, prop="drink", mood="smug")
+        p.update(lean=-18 + 2 * s(t * 1.8), ll_u=88, ll_l=-88,
+                 rl_u=84, rl_l=-84, la_u=38, la_l=14,
+                 ra_u=48, ra_l=55 + 55 * sip, head=8 + 2 * s(t * 1.8),
+                 chair=True, prop="drink", mood="smug")
     elif action == "laugh":
-        p.update(lean=-8 + 6 * s(t * 20), head=-14, la_u=45, la_l=75, ra_u=45, ra_l=75,
-                 ll_u=6, rl_u=-6, lift=5 * abs(s(t * 10)), mood="laugh")
+        p.update(lean=-8 + 6 * s(t * 12), head=-14 + 3 * s(t * 12),
+                 la_u=45 + 5 * s(t * 12), la_l=75, ra_u=45 - 5 * s(t * 12),
+                 ra_l=75, ll_u=6, rl_u=-6, lift=5 * abs(s(t * 10)), mood="laugh")
     elif action == "surprised":
-        q = _clamp(t / 0.5)
-        p.update(lift=70 * s(q * pi), la_u=150, ra_u=150, la_l=15, ra_l=15,
-                 ll_u=18 * s(q * pi), ll_l=-30 * s(q * pi), rl_u=-14 * s(q * pi),
-                 rl_l=-30 * s(q * pi), lean=-4 - 10 * s(q * pi), mood="surprised")
+        q = _clamp(t / 0.48)
+        pop = s(q * pi)
+        tremble = max(0.0, (t - 0.48)) * 2.0
+        p.update(lift=62 * pop + 2.5 * abs(s(t * 18)) * _clamp(tremble),
+                 la_u=148 + 3 * s(t * 18), ra_u=148 - 3 * s(t * 18),
+                 la_l=15, ra_l=15, ll_u=18 * pop, ll_l=-30 * pop,
+                 rl_u=-14 * pop, rl_l=-30 * pop,
+                 lean=-4 - 10 * pop + 1.5 * s(t * 15),
+                 head=-5 * s(t * 14), mood="surprised")
     elif action == "jump":
         lift = 85 * abs(s(t * pi / 0.45))
         air = _clamp(lift / 30)
         p.update(lift=lift, la_u=150, ra_u=150, la_l=10, ra_l=10,
                  ll_u=25 * air, ll_l=-45 * air, rl_u=-15 * air, rl_l=-45 * air)
     elif action == "fall":
-        q = _clamp(t / 0.6)
+        q = _clamp(t / 0.62)
         e = q * q * (3 - 2 * q)
-        p.update(rot=90 * e, la_u=110 * e, ra_u=70 * e, la_l=10, ra_l=10,
-                 ll_u=25 * e, rl_u=-10 * e, mood="surprised" if q < 1 else "dizzy")
+        bounce = 5 * math.exp(-max(0.0, t - 0.62) * 5) * s(max(0.0, t - 0.62) * 13)
+        p.update(rot=88 * e + bounce, la_u=112 * e, ra_u=72 * e,
+                 la_l=10 + 8 * abs(s(t * 7)), ra_l=10 + 8 * abs(s(t * 7)),
+                 ll_u=25 * e, rl_u=-10 * e, lift=max(0, 10 * math.exp(-t * 5) * s(t * 15)),
+                 mood="surprised" if q < 1 else "dizzy")
     elif action == "angry":
-        p.update(lean=8, ra_u=120 + 14 * s(t * 14), ra_l=45, la_u=-8, la_l=15,
-                 lift=7 * max(0, s(t * 7)), mood="angry")
+        p.update(lean=8 + 2 * s(t * 5), ra_u=118 + 16 * s(t * 13),
+                 ra_l=42 + 8 * abs(s(t * 13)), la_u=-8 + 4 * s(t * 5),
+                 la_l=15, lift=5 * max(0, s(t * 7)), head=4 * s(t * 5),
+                 mood="angry")
     elif action == "cry":
-        p.update(head=20, lean=10 + 2 * s(t * 16), la_u=55, la_l=105, ra_u=55, ra_l=105, mood="sad")
-    else:  # idle
-        p.update(lean=1.5 * s(t * 2), la_u=-6 + 3 * s(t * 2), ra_u=6 - 3 * s(t * 2),
-                 la_l=12, ra_l=12, ll_u=3, rl_u=-3)
+        p.update(head=20 + 2 * s(t * 4), lean=10 + 2 * s(t * 10),
+                 la_u=55 + 4 * s(t * 7), la_l=105, ra_u=55 - 4 * s(t * 7),
+                 ra_l=105, mood="sad")
+    else:
+        breath = s(t * 2.2)
+        p.update(lean=1.5 * breath, head=1.2 * s(t * 1.6),
+                 la_u=-6 + 3 * s(t * 2), ra_u=6 - 3 * s(t * 2),
+                 la_l=12 + 1.5 * breath, ra_l=12 - 1.5 * breath,
+                 ll_u=3 + 1.5 * s(t * 1.4), rl_u=-3 - 1.5 * s(t * 1.4))
     if mood in MOODS:
         p["mood"] = mood
     return p
-
 
 # ------------------------------------------------------------------ skeleton
 def skeleton(pose: dict, f: int, x: float, ground: float) -> dict:
