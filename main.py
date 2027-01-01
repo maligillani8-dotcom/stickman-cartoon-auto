@@ -410,7 +410,7 @@ def _scene_actors(scene_idx, scene, dialogue_turns):
         "spec": make_spec("blue","blue"), "action": action,
         "x0": float(scene.get("x",0.28)),
         "x1": float(scene.get("x_end",0.38 if action in ("walk","run","sneak") else scene.get("x",0.28))),
-        "facing": 1, "mood": mood, "talk_start": -1, "talk_end": -1
+        "facing": 1, "mood": mood, "talk_intervals": []
     }]
     has_second = any(turn.get("speaker") == "green" for turn in dialogue_turns) or scene.get("cast") == "double"
     if has_second:
@@ -418,7 +418,7 @@ def _scene_actors(scene_idx, scene, dialogue_turns):
             "spec": make_spec("green","green"), "action": scene.get("actor2_action","idle"),
             "x0": float(scene.get("actor2_x",0.72)), "x1": float(scene.get("actor2_x",0.72)),
             "facing": -1, "mood": scene.get("actor2_mood","happy"),
-            "talk_start": -1, "talk_end": -1
+            "talk_intervals": []
         })
     return actors
 
@@ -460,9 +460,7 @@ async def build_rig_video(storyboard, output_mp4):
             for actor in actors:
                 speaker = "green" if actor["spec"]["shirt"] == (67, 160, 71) else "blue"
                 spans = [(begin, finish) for who, begin, finish in intervals if who == speaker]
-                if spans:
-                    actor["talk_start"] = min(x[0] for x in spans)
-                    actor["talk_end"] = max(x[1] for x in spans)
+                actor["talk_intervals"] = spans
             cmd = [
                 "ffmpeg", "-y",
                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{FW}x{FH}",
