@@ -334,9 +334,9 @@ def make_cartoon_background(scene, scene_idx):
     from rig import FW, FH
     kind = (scene.get("background") or "park").lower()
     palettes = {
-        "supermarket": ((110,190,245),(55,170,75)), "office": ((115,185,235),(105,150,95)),
-        "bedroom": ((24,43,105),(35,115,75)), "kitchen": ((130,205,235),(55,165,75)),
-        "gym": ((70,115,185),(40,145,75)), "park": ((65,155,220),(30,175,65)),
+        "supermarket": ((110,190,245),(175,175,165)), "office": ((115,185,235),(155,155,160)),
+        "bedroom": ((24,43,105),(115,85,135)), "kitchen": ((130,205,235),(185,175,155)),
+        "gym": ((70,115,185),(95,95,105)), "park": ((65,155,220),(30,175,65)),
         "street": ((95,175,230),(70,135,75)), "school": ((90,175,225),(45,150,70))
     }
     sky, ground = palettes.get(kind, palettes["park"])
@@ -398,7 +398,7 @@ def _scene_actor(scene_idx, scene):
     action = scene.get("action") or actions[scene_idx % len(actions)]
     mood = scene.get("mood") or ("surprised" if action=="surprised" else "happy")
     return {"spec": make_spec("blue","blue"), "action": action,
-            "x0": float(scene.get("x",0.5)), "x1": float(scene.get("x_end",0.5)),
+            "x0": float(scene.get("x",0.28)), "x1": float(scene.get("x_end",0.68 if action in ("walk","run","sneak") else scene.get("x",0.28))),
             "facing": int(scene.get("facing",1)), "mood": mood}
 
 async def build_rig_video(storyboard, output_mp4):
