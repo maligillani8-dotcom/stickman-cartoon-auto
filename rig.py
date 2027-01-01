@@ -405,6 +405,7 @@ def render_scene(bg: Image.Image, actors: list, ground_frac: float, dur: float, 
                 if active_speaker and a.get("mouth_curves"):
                     pose["mouth_curve"] = _sample_mouth_curve(a["mouth_curves"], t)
             draw_actor(d, a["spec"], pose, a["facing"], x * FW, ground, t)
-        frame = bg.copy()
-        frame.alpha_composite(layer.reduce(SS))
+        # alpha_composite requires both source and overlay to be RGBA.
+        frame = bg.convert("RGBA")
+        frame.alpha_composite(layer.reduce(SS).convert("RGBA"))
         write(frame.convert("RGB").tobytes())
