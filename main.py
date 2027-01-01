@@ -434,18 +434,32 @@ async def build_rig_video(storyboard, output_mp4):
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
                 "-c:a", "aac", "-b:a", "160k", "-shortest", segment
             ]
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            # Render frames to a temporary raw-video file first. Streaming frames
+            # through stdin can raise BrokenPipeError if FFmpeg exits early; using
+            # a file lets FFmpeg report its real error and avoids pipe deadlocks.
+            raw_video = os.path.join(tmp_dir, f"scene_{idx}.rgb")
+            with open(raw_video, "wb") as raw_out:
+                render_scene(bg, [actor], 0.64, duration, FPS, raw_out.write)
+
+            cmd[cmd.index("pipe:0")] = raw_video
+            cmd[cmd.index("-f"):cmd.index("-f") + 1] = ["-f"]
+            # The raw input options must precede the raw file input.
+            result = subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"FFmpeg scene {idx+1} failed (exit {result.returncode}): "
+                    f"{(result.stderr or '')[-5000:]}"
+                )
             try:
-                render_scene(bg, [actor], 0.64, duration, FPS, proc.stdin.write)
-                proc.stdin.close()
-                err = proc.stderr.read().decode("utf-8", errors="replace")
-                code = proc.wait()
-                if code != 0:
-                    raise RuntimeError(f"FFmpeg scene {idx+1} failed: {err[-2500:]}")
-            except Exception:
-                if proc.poll() is None:
-                    proc.kill()
-                raise
+                os.remove(raw_video)
+            except OSError:
+                pass
             segments.append(segment)
 
         concat = os.path.join(tmp_dir, "concat.txt")
