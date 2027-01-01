@@ -9,6 +9,9 @@ permissions:
 jobs:
   render-with-lip-curves:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     timeout-minutes: 35
     steps:
       - name: Checkout test branch
