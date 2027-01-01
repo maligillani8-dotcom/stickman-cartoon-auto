@@ -332,22 +332,34 @@ def _ease(q):
 
 
 def _sample_mouth_curve(data: dict, t: float):
-    """Interpolate Cartoon Lip Sync's 50 Hz jaw/round/close controls at time t."""
+    """Interpolate the named Cartoon Lip Sync channels at time t."""
     if not data:
         return None
     samples = data.get("curves") or []
     if not samples:
         return None
+
+    # The CLI explicitly provides channel order. Do not assume that the
+    # three values are always stored as jawOpen, lipRound, lipClose.
+    channels = data.get("channels") or ("jawOpen", "lipRound", "lipClose")
+    if isinstance(channels, dict):
+        channel_index = {str(name): int(index) for name, index in channels.items()}
+    else:
+        channel_index = {str(name): index for index, name in enumerate(channels)}
+    required = ("jawOpen", "lipRound", "lipClose")
+    if any(name not in channel_index for name in required):
+        raise ValueError(f"Unsupported Cartoon Lip Sync channel order: {channels}")
+
     rate = float(data.get("rate_hz", 50.0))
     position = max(0.0, t * rate - 0.5)
     left = min(int(position), len(samples) - 1)
     right = min(left + 1, len(samples) - 1)
     fraction = max(0.0, min(1.0, position - left))
     a_row, b_row = samples[left], samples[right]
-    names = ("jawOpen", "lipRound", "lipClose")
     return {
-        name: float(a_row[i]) * (1.0 - fraction) + float(b_row[i]) * fraction
-        for i, name in enumerate(names)
+        name: float(a_row[channel_index[name]]) * (1.0 - fraction)
+        + float(b_row[channel_index[name]]) * fraction
+        for name in required
     }
 
 
