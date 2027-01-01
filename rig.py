@@ -148,7 +148,7 @@ def skeleton(pose: dict, f: int, x: float, ground: float) -> dict:
 
 
 # ------------------------------------------------------------------ drawing
-def _face(d, head, hr, f, mood, t, ang, S, talking=None):
+def _face(d, head, hr, f, mood, t, ang, S, talking=None, mouth_curve=None):
     def T(ox, oy):
         x, y = f * ox * hr, oy * hr
         sn, co = math.sin(ang), math.cos(ang)
@@ -191,16 +191,35 @@ def _face(d, head, hr, f, mood, t, ang, S, talking=None):
 
     mx, my = T(0.36, 0.40)
     a, b = 0.26 * hr * S, 0.17 * hr * S
-    # Speech mouth: animated open/close while the character's own dialogue plays.
-    if talking is None:
-        talking = (math.sin(t * 11.5) + 0.38 * math.sin(t * 19.0)) > 0.12
+    # Continuous mouth curves from Cartoon Lip Sync take priority when available.
+    if mouth_curve is not None:
+        jaw = _clamp(float(mouth_curve.get("jawOpen", 0.0)))
+        rounded = _clamp(float(mouth_curve.get("lipRound", 0.0)))
+        closed = _clamp(float(mouth_curve.get("lipClose", 0.0)))
+        opening = jaw * (1.0 - 0.78 * closed)
+        if opening > 0.08:
+            mouth_w = a * (0.48 + 0.52 * (1.0 - rounded))
+            mouth_h = b * (0.12 + 0.88 * opening)
+            if rounded > 0.58:
+                mouth_w *= 0.78
+                mouth_h *= 1.08
+            d.ellipse((mx - mouth_w * 0.52, my - mouth_h, mx + mouth_w * 0.52, my + mouth_h),
+                      fill=INK)
+        elif mood in ("happy", "smug"):
+            d.arc((mx - a, my - b, mx + a, my + b), 20, 160, fill=INK, width=w)
+        else:
+            d.line((mx - a * 0.45, my, mx + a * 0.45, my), fill=INK, width=w)
     else:
-        talking = bool(talking) and ((math.sin(t * 11.5) + 0.38 * math.sin(t * 19.0)) > -0.15)
-    if talking:
-        open_h = b * (0.62 + 0.38 * abs(math.sin(t * 8.0)))
-        d.ellipse((mx - a * 0.52, my - open_h, mx + a * 0.52, my + open_h),
-                  fill=INK)
-    elif mood in ("happy", "smug"):
+        # Safe fallback keeps the current animation when the optional CLI is unavailable.
+        if talking is None:
+            talking = (math.sin(t * 11.5) + 0.38 * math.sin(t * 19.0)) > 0.12
+        else:
+            talking = bool(talking) and ((math.sin(t * 11.5) + 0.38 * math.sin(t * 19.0)) > -0.15)
+        if talking:
+            open_h = b * (0.62 + 0.38 * abs(math.sin(t * 8.0)))
+            d.ellipse((mx - a * 0.52, my - open_h, mx + a * 0.52, my + open_h),
+                      fill=INK)
+        elif mood in ("happy", "smug"):
         d.arc((mx - a, my - b, mx + a, my + b), 20, 160, fill=INK, width=w)
     elif mood == "laugh":
         d.chord((mx - a, my - b * 1.3, mx + a, my + b * 1.3), 0, 180, fill=INK)
@@ -299,13 +318,33 @@ def draw_actor(d, spec, pose, f, x, ground, t):
     d.ellipse(((hd[0] - hr) * S, (hd[1] - hr) * S, (hd[0] + hr) * S, (hd[1] + hr) * S),
               fill=(255, 255, 255, 255), outline=black, width=int(4 * S))
     ang = f * math.radians(pose["lean"] + pose["head"]) + pts["_phi"]
-    _face(d, hd, hr, f, pose["mood"], t, ang, S, pose.get("talking"))
+    _face(d, hd, hr, f, pose["mood"], t, ang, S, pose.get("talking"), pose.get("mouth_curve"))
 
 
 # ------------------------------------------------------------------ scene renderer
 def _ease(q):
     q = _clamp(q)
     return q * q * (3 - 2 * q)
+
+
+def _sample_mouth_curve(data: dict, t: float):
+    """Interpolate Cartoon Lip Sync's 50 Hz jaw/round/close controls at time t."""
+    if not data:
+        return None
+    samples = data.get("curves") or []
+    if not samples:
+        return None
+    rate = float(data.get("rate_hz", 50.0))
+    position = max(0.0, t * rate - 0.5)
+    left = min(int(position), len(samples) - 1)
+    right = min(left + 1, len(samples) - 1)
+    fraction = max(0.0, min(1.0, position - left))
+    a_row, b_row = samples[left], samples[right]
+    names = ("jawOpen", "lipRound", "lipClose")
+    return {
+        name: float(a_row[i]) * (1.0 - fraction) + float(b_row[i]) * fraction
+        for i, name in enumerate(names)
+    }
 
 
 def render_scene(bg: Image.Image, actors: list, ground_frac: float, dur: float, fps: int, write):
@@ -325,7 +364,10 @@ def render_scene(bg: Image.Image, actors: list, ground_frac: float, dur: float, 
                 x = a["x0"]
             pose = pose_for(a["action"], t, a.get("mood"))
             if "talk_intervals" in a:
-                pose["talking"] = any(begin <= t <= finish for begin, finish in a["talk_intervals"])
+                active_speaker = any(begin <= t <= finish for begin, finish in a["talk_intervals"])
+                pose["talking"] = active_speaker
+                if active_speaker and a.get("mouth_curves"):
+                    pose["mouth_curve"] = _sample_mouth_curve(a["mouth_curves"], t)
             draw_actor(d, a["spec"], pose, a["facing"], x * FW, ground, t)
         frame = bg.copy()
         frame.alpha_composite(layer.reduce(SS))
