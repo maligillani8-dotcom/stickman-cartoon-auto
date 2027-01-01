@@ -1,9 +1,7 @@
 name: Daily Stickman Short
 
 on:
-  schedule:
-    - cron: "30 11 * * *"   # 11:30 UTC = 4:30 PM Pakistan time
-  workflow_dispatch:         # manual "Run workflow" button
+  workflow_dispatch:         # manual test only; no automatic schedule
     inputs:
       motion:
         description: "rig = code-drawn moving stickmen | ai = AI video clips | still = old still images"
@@ -58,9 +56,8 @@ jobs:
           MOTION: ${{ github.event.inputs.motion || 'rig' }}
           N_SCENES: ${{ github.event.inputs.scenes }}
           DIALOGUE_LANG: Urdu
-          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
-          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
-          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          ENABLE_YOUTUBE_UPLOAD: "false"
+          ALLOW_YOUTUBE_UPLOAD: "false"
           YOUTUBE_PRIVACY: private
         run: python main.py
 
