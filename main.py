@@ -36,7 +36,8 @@ PRIVACY_STATUS = os.environ.get("YOUTUBE_PRIVACY", "private")
 
 WIDTH, HEIGHT = 1080, 1920
 FPS = 30
-VOICE = "en-US-AndrewNeural"
+VOICE = "ur-PK-AsadNeural"
+SECOND_VOICE = "ur-PK-UzmaNeural"
 GEMINI_TEXT_MODELS = [
     os.environ.get("GEMINI_TEXT_MODEL") or "gemini-3.5-flash-lite",
     "gemini-2.5-flash-lite",
@@ -205,17 +206,17 @@ def get_audio_duration(filepath):
         return 0.0
 
 
-async def synthesize_scene_audio(text, out_mp3):
+async def synthesize_scene_audio(text, out_mp3, voice=VOICE):
     for attempt in range(3):
         try:
-            await edge_tts.Communicate(text, VOICE, rate="+6%").save(out_mp3)
+            await edge_tts.Communicate(text, voice, rate="+3%").save(out_mp3)
             dur = get_audio_duration(out_mp3)
             if dur > 0.3:
                 return dur
         except Exception:
             time.sleep(1.0)
     if gTTS is not None:
-        gTTS(text=text, lang="en", slow=False).save(out_mp3)
+        gTTS(text=text, lang="ur", slow=False).save(out_mp3)
         dur = get_audio_duration(out_mp3)
         if dur > 0.3:
             return dur
@@ -392,14 +393,25 @@ def make_cartoon_background(scene, scene_idx):
         d.line((x,y,x+8,y-18),fill=(15,100,35,255),width=3)
     return bg
 
-def _scene_actor(scene_idx, scene):
+def _scene_actors(scene_idx, scene, dialogue_turns):
     from rig import make_spec
-    actions = ["walk", "point", "surprised", "run", "laugh", "idle"]
-    action = scene.get("action") or actions[scene_idx % len(actions)]
+    action = scene.get("action") or ["walk","point","surprised","run","laugh"][scene_idx % 5]
     mood = scene.get("mood") or ("surprised" if action=="surprised" else "happy")
-    return {"spec": make_spec("blue","blue"), "action": action,
-            "x0": float(scene.get("x",0.28)), "x1": float(scene.get("x_end",0.68 if action in ("walk","run","sneak") else scene.get("x",0.28))),
-            "facing": int(scene.get("facing",1)), "mood": mood}
+    actors = [{
+        "spec": make_spec("blue","blue"), "action": action,
+        "x0": float(scene.get("x",0.28)),
+        "x1": float(scene.get("x_end",0.38 if action in ("walk","run","sneak") else scene.get("x",0.28))),
+        "facing": 1, "mood": mood, "talk_start": -1, "talk_end": -1
+    }]
+    has_second = any(turn.get("speaker") == "green" for turn in dialogue_turns) or scene.get("cast") == "double"
+    if has_second:
+        actors.append({
+            "spec": make_spec("green","green"), "action": scene.get("actor2_action","idle"),
+            "x0": float(scene.get("actor2_x",0.72)), "x1": float(scene.get("actor2_x",0.72)),
+            "facing": -1, "mood": scene.get("actor2_mood","happy"),
+            "talk_start": -1, "talk_end": -1
+        })
+    return actors
 
 async def build_rig_video(storyboard, output_mp4):
     """Render every scene with the procedural stickman rig and a drawn cartoon set."""
@@ -411,11 +423,37 @@ async def build_rig_video(storyboard, output_mp4):
             print(f"  Rig scene {idx + 1}/{len(storyboard['scenes'])}")
             audio = os.path.join(tmp_dir, f"audio_{idx}.mp3")
             segment = os.path.join(tmp_dir, f"scene_{idx}.mp4")
-            dialogue = scene.get("dialogue") or scene.get("narration", "")
-            audio_duration = await synthesize_scene_audio(dialogue, audio)
-            duration = max(2.5, audio_duration + 0.45)
+            turns = scene.get("dialogues") or [{"speaker":"blue","text":scene.get("dialogue") or scene.get("narration","")}]
+            turns = [t for t in turns if (t.get("text") or "").strip()]
+            if not turns:
+                raise RuntimeError(f"Scene {idx+1} has no spoken dialogue")
+            turn_files, intervals = [], []
+            cursor = 0.0
+            for turn_no, turn in enumerate(turns):
+                voice = SECOND_VOICE if turn.get("speaker") == "green" else VOICE
+                turn_file = os.path.join(tmp_dir, f"audio_{idx}_{turn_no}.mp3")
+                turn_duration = await synthesize_scene_audio(turn["text"], turn_file, voice)
+                turn_files.append(turn_file)
+                intervals.append((turn.get("speaker","blue"), cursor, cursor + turn_duration))
+                cursor += turn_duration + 0.12
+            concat_list = os.path.join(tmp_dir, f"audio_{idx}.txt")
+            with open(concat_list, "w", encoding="utf-8") as af:
+                for path in turn_files:
+                    af.write("file '" + path.replace("\\","/").replace("'","'\\''") + "'\n")
+            joined = subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",concat_list,"-c:a","libmp3lame","-q:a","4",audio],
+                                    stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+            if joined.returncode != 0:
+                raise RuntimeError(f"Dialogue audio join failed: {(joined.stderr or '')[-2000:]}")
+            audio_duration = get_audio_duration(audio)
+            duration = max(2.5, audio_duration + 0.35)
             bg = make_cartoon_background(scene, idx)
-            actor = _scene_actor(idx, scene)
+            actors = _scene_actors(idx, scene, turns)
+            for actor in actors:
+                speaker = "green" if actor["spec"]["shirt"] == (67, 160, 71) else "blue"
+                spans = [(begin, finish) for who, begin, finish in intervals if who == speaker]
+                if spans:
+                    actor["talk_start"] = min(x[0] for x in spans)
+                    actor["talk_end"] = max(x[1] for x in spans)
             cmd = [
                 "ffmpeg", "-y",
                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{FW}x{FH}",
@@ -431,7 +469,7 @@ async def build_rig_video(storyboard, output_mp4):
             # a file lets FFmpeg report its real error and avoids pipe deadlocks.
             raw_video = os.path.join(tmp_dir, f"scene_{idx}.rgb")
             with open(raw_video, "wb") as raw_out:
-                render_scene(bg, [actor], 0.64, duration, FPS, raw_out.write)
+                render_scene(bg, actors, 0.64, duration, FPS, raw_out.write)
 
             cmd[cmd.index("pipe:0")] = raw_video
             result = subprocess.run(
