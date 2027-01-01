@@ -1,6 +1,7 @@
 import os
 import json
 import math
+import random
 import time
 import asyncio
 import subprocess
@@ -158,34 +159,35 @@ def generate_storyboard():
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             past_topics = json.load(f)
 
-    if os.path.exists(FIRST_VIDEO_JSON):
-        with open(FIRST_VIDEO_JSON, "r", encoding="utf-8") as f:
-            raw_first = f.read()
-        data = _parse_and_validate_storyboard(raw_first, past_topics)
-        print(f"    Loaded custom script from {FIRST_VIDEO_JSON}")
+    # Test phase uses a curated funny-topic list; no generic narrator story prompts.
+    topic_file = os.environ.get("TOPIC_LIST_FILE", "topic_list.json")
+    if os.path.exists(topic_file):
+        with open(topic_file, "r", encoding="utf-8") as f:
+            topic_data = json.load(f)
+        choices = topic_data.get("topics", [])
+        if not choices:
+            raise RuntimeError("topic_list.json contains no topics")
+        requested = (os.environ.get("STICKMAN_TOPIC") or "random").strip()
+        if requested and requested.lower() != "random":
+            selected = next((x for x in choices if x["topic"] == requested), None)
+            if selected is None:
+                raise RuntimeError(f"Unknown selected topic: {requested}")
+        else:
+            unused = [x for x in choices if x["topic"] not in past_topics]
+            selected = random.choice(unused or choices)
+        data = dict(selected)
+        data.setdefault("title", data["topic"] + " #Shorts")
+        data.setdefault("description", data["topic"] + " #Stickman #Funny #Shorts")
+        data.setdefault("tags", ["stickman", "funny", "cartoon", "animation", "shorts"])
+        data["scenes"] = data["scenes"][:max(1, int(os.environ.get("N_SCENES") or len(data["scenes"])))]
+        if data["topic"] not in past_topics:
+            past_topics.append(data["topic"])
+            with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+                json.dump(past_topics, f, indent=2, ensure_ascii=False)
+        print("    Selected funny topic: " + data["topic"])
         return data
 
-    prompt = _build_storyboard_prompt(past_topics)
-    providers = [
-        ("Gemini", lambda: _try_gemini_storyboard(prompt)),
-        ("Groq", lambda: _try_openai_compatible_storyboard(
-            "[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)", GROQ_API_KEY, "llama-3.3-70b-versatile", prompt
-        )),
-        ("OpenRouter", lambda: _try_openai_compatible_storyboard(
-            "[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)", OPENROUTER_API_KEY, "openrouter/free", prompt,
-            extra_headers={"HTTP-Referer": "[https://github.com](https://github.com)", "X-Title": "Stickman Flow Auto"},
-        )),
-    ]
-
-    errors = []
-    for name, fn in providers:
-        try:
-            data = _parse_and_validate_storyboard(fn(), past_topics)
-            print(f"    Storyboard generated via {name}")
-            return data
-        except Exception as exc:
-            errors.append(f"{name}: {exc}")
-    raise RuntimeError("All storyboard providers failed: " + " | ".join(errors))
+    raise RuntimeError("topic_list.json is missing; refusing to fall back to the old fixed camping story.")
 
 
 # --- 2. GENERATE AUDIO ---
