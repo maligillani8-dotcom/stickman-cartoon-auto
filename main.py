@@ -355,8 +355,16 @@ def resolve_scene_asset(scene, scene_idx, tmp_dir, flow_files):
             chosen = path
             break
 
-    if not chosen and flow_files:
-        chosen = flow_files[scene_idx % len(flow_files)]
+    # Prefer an exact scene asset, then a file named for the scene's background.
+    # Do not silently reuse one unrelated image for every scene.
+    if not chosen:
+        background_key = (scene.get("background") or "").strip().lower()
+        if background_key:
+            chosen = next(
+                (path for path in flow_files
+                 if background_key in os.path.splitext(os.path.basename(path))[0].lower()),
+                None,
+            )
 
     if chosen:
         ext = os.path.splitext(chosen)[1].lower()
@@ -533,6 +541,8 @@ async def build_rig_video(storyboard, output_mp4):
     from rig import FW, FH, render_scene
     tmp_dir = tempfile.mkdtemp(prefix="stickman_rig_")
     segments = []
+    flow_files = _list_flow_assets(FLOW_DIR)
+    print(f"  Background assets found in '{FLOW_DIR}': {len(flow_files)}")
     try:
         for idx, scene in enumerate(storyboard["scenes"]):
             print(f"  Rig scene {idx + 1}/{len(storyboard['scenes'])}")
@@ -562,7 +572,35 @@ async def build_rig_video(storyboard, output_mp4):
             audio_duration = get_audio_duration(audio)
             duration = max(2.5, audio_duration + 0.35)
             mouth_curves = extract_cartoon_lipsync_curves(audio, tmp_dir)
-            bg = make_cartoon_background(scene, idx)
+            asset_kind, asset_path = resolve_scene_asset(scene, idx, tmp_dir, flow_files)
+            if asset_kind == "image":
+                with Image.open(asset_path) as source_bg:
+                    # Fit the supplied Google Flow artwork to the vertical scene canvas.
+                    from PIL import ImageOps
+                    bg = ImageOps.fit(
+                        source_bg.convert("RGB"), (rig.FW, rig.FH),
+                        method=Image.Resampling.LANCZOS,
+                    )
+                print(f"    Scene {idx + 1}: using supplied visual background")
+            elif asset_kind == "video":
+                still_path = os.path.join(tmp_dir, f"bg_video_{idx}.png")
+                extract = subprocess.run(
+                    ["ffmpeg", "-y", "-ss", "0.5", "-i", asset_path,
+                     "-frames:v", "1", still_path],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                )
+                if extract.returncode != 0 or not os.path.isfile(still_path):
+                    raise RuntimeError(f"Could not extract background frame: {(extract.stderr or '')[-1200:]}")
+                with Image.open(still_path) as source_bg:
+                    from PIL import ImageOps
+                    bg = ImageOps.fit(
+                        source_bg.convert("RGB"), (rig.FW, rig.FH),
+                        method=Image.Resampling.LANCZOS,
+                    )
+                print(f"    Scene {idx + 1}: using frame from supplied background clip")
+            else:
+                bg = make_cartoon_background(scene, idx)
+                print(f"    Scene {idx + 1}: no matching Flow background; using procedural fallback")
             actors = _scene_actors(idx, scene, turns)
             for actor in actors:
                 speaker = "green" if actor["spec"]["shirt"] == (67, 160, 71) else "blue"
