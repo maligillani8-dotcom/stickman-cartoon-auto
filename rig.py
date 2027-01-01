@@ -207,8 +207,12 @@ def _face(d, head, hr, f, mood, t, ang, S, talking=None, mouth_curve=None):
                       fill=INK)
         elif mood in ("happy", "smug"):
             d.arc((mx - a, my - b, mx + a, my + b), 20, 160, fill=INK, width=w)
+        elif mood == "laugh":
+            d.chord((mx - a, my - b * 1.3, mx + a, my + b * 1.3), 0, 180, fill=INK)
+        elif mood in ("surprised", "dizzy"):
+            d.ellipse((mx - a * .45, my - b * .9, mx + a * .45, my + b * .9), fill=INK)
         else:
-            d.line((mx - a * 0.45, my, mx + a * 0.45, my), fill=INK, width=w)
+            d.arc((mx - a, my - b * .2, mx + a, my + b * 1.8), 200, 340, fill=INK, width=w)
     else:
         # Safe fallback keeps the current animation when the optional CLI is unavailable.
         if talking is None:
@@ -220,13 +224,13 @@ def _face(d, head, hr, f, mood, t, ang, S, talking=None, mouth_curve=None):
             d.ellipse((mx - a * 0.52, my - open_h, mx + a * 0.52, my + open_h),
                       fill=INK)
         elif mood in ("happy", "smug"):
-        d.arc((mx - a, my - b, mx + a, my + b), 20, 160, fill=INK, width=w)
-    elif mood == "laugh":
-        d.chord((mx - a, my - b * 1.3, mx + a, my + b * 1.3), 0, 180, fill=INK)
-    elif mood in ("surprised", "dizzy"):
-        d.ellipse((mx - a * .45, my - b * .9, mx + a * .45, my + b * .9), fill=INK)
-    else:
-        d.arc((mx - a, my - b * .2, mx + a, my + b * 1.8), 200, 340, fill=INK, width=w)
+            d.arc((mx - a, my - b, mx + a, my + b), 20, 160, fill=INK, width=w)
+        elif mood == "laugh":
+            d.chord((mx - a, my - b * 1.3, mx + a, my + b * 1.3), 0, 180, fill=INK)
+        elif mood in ("surprised", "dizzy"):
+            d.ellipse((mx - a * .45, my - b * .9, mx + a * .45, my + b * .9), fill=INK)
+        else:
+            d.arc((mx - a, my - b * .2, mx + a, my + b * 1.8), 200, 340, fill=INK, width=w)
 
 
 def draw_actor(d, spec, pose, f, x, ground, t):
