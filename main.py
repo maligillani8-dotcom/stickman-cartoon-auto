@@ -442,8 +442,6 @@ async def build_rig_video(storyboard, output_mp4):
                 render_scene(bg, [actor], 0.64, duration, FPS, raw_out.write)
 
             cmd[cmd.index("pipe:0")] = raw_video
-            cmd[cmd.index("-f"):cmd.index("-f") + 1] = ["-f"]
-            # The raw input options must precede the raw file input.
             result = subprocess.run(
                 cmd,
                 stdout=subprocess.DEVNULL,
