@@ -8,6 +8,7 @@ import tempfile
 import shutil
 import urllib.request
 from PIL import Image, ImageDraw, ImageFont
+import rig
 import edge_tts
 from google import genai
 from google.genai import types
@@ -323,8 +324,144 @@ def resolve_scene_asset(scene, scene_idx, tmp_dir, flow_files):
     return ("image", out_png)
 
 
+
+
+# --- 4A. REFERENCE-STYLE CARTOON BACKGROUND + RIG ANIMATION ---
+def make_cartoon_background(scene, scene_idx):
+    """Draw a colourful 2D cartoon campsite in the style of the supplied reference."""
+    from rig import FW, FH
+    bg = Image.new("RGBA", (FW, FH), (5, 18, 74, 255))
+    px = bg.load()
+    # Deep blue night sky gradient
+    for y in range(0, 850):
+        q = y / 850
+        col = (int(5 + 15*q), int(18 + 80*q), int(75 + 135*q), 255)
+        for x in range(FW):
+            px[x, y] = col
+    d = ImageDraw.Draw(bg, "RGBA")
+    # stars and crescent moon
+    for n in range(75):
+        x = (n * 137 + scene_idx * 53) % FW
+        y = (n * 79 + 31) % 650
+        r = 2 if n % 5 else 4
+        d.ellipse((x-r, y-r, x+r, y+r), fill=(255, 246, 190, 245))
+    d.ellipse((510, 85, 625, 205), fill=(255, 238, 150, 255))
+    d.ellipse((548, 62, 650, 182), fill=(8, 30, 104, 255))
+    # layered blue mountains
+    d.polygon([(0,720),(0,510),(95,430),(185,505),(275,455),(370,535),(485,425),(590,500),(720,430),(720,760)], fill=(20,65,145,255))
+    d.line([(0,510),(95,430),(185,505),(275,455),(370,535),(485,425),(590,500),(720,430)], fill=(8,31,86,255), width=5)
+    d.polygon([(0,760),(110,585),(215,680),(330,560),(455,690),(570,575),(720,670),(720,850)], fill=(16,49,111,255))
+    # green campsite
+    d.rectangle((0,790,FW,FH), fill=(27,181,48,255))
+    d.line((0,790,FW,790), fill=(9,75,31,255), width=8)
+    # pine trees on both sides
+    for x in (35,95,625,685):
+        d.rectangle((x-7,690,x+7,810), fill=(92,57,31,255))
+        d.polygon([(x,570),(x-48,700),(x+48,700)], fill=(5,91,61,255), outline=(8,42,37,255))
+        d.polygon([(x,620),(x-39,745),(x+39,745)], fill=(6,112,65,255), outline=(8,42,37,255))
+    # tent in the middle-right, visible in the reference image
+    d.polygon([(230,990),(365,785),(590,990)], fill=(205,224,225,120), outline=(28,38,47,255), width=6)
+    d.polygon([(365,785),(590,990),(455,990)], fill=(225,241,239,90), outline=(35,48,58,255), width=4)
+    d.line((365,785,365,1000), fill=(28,34,40,255), width=7)
+    d.line((230,990,365,785,590,990), fill=(238,244,238,255), width=7)
+    d.line((245,982,575,982), fill=(245,245,235,255), width=5)
+    d.line((365,785,365,1000), fill=(35,35,35,255), width=5)
+    # sleeping bag / bed inside tent
+    d.polygon([(340,930),(470,930),(540,970),(390,970)], fill=(35,160,151,255), outline=(15,58,68,255))
+    # small campfire at left foreground
+    d.ellipse((105,1030,185,1060), fill=(91,54,30,255))
+    d.polygon([(145,925),(112,1015),(145,995),(170,1020),(165,950)], fill=(255,112,20,255))
+    d.polygon([(145,955),(132,1008),(153,990)], fill=(255,222,72,255))
+    # grass tufts
+    for n in range(24):
+        x = (n*97+21) % FW
+        y = 830 + (n*61) % 390
+        d.line((x,y,x-9,y-14), fill=(9,105,30,255), width=3)
+        d.line((x,y,x+8,y-18), fill=(9,105,30,255), width=3)
+    return bg
+
+
+def _scene_actor(scene_idx, scene):
+    from rig import make_spec
+    # Deliberately varied actions so the character is animated, not a still image.
+    actions = ["walk", "idle", "surprised", "sit", "angry", "run"]
+    moods = ["happy", "smug", "surprised", "sad", "angry", "laugh"]
+    action = actions[scene_idx % len(actions)]
+    mood = moods[scene_idx % len(moods)]
+    prompt = (scene.get("image_prompt", "") + " " + scene.get("narration", "")).lower()
+    if any(w in prompt for w in ("sleep", "sleeping", "bed", "tent")):
+        action, mood = "sit", "sad"
+    elif any(w in prompt for w in ("run", "chase", "escape")):
+        action, mood = "run", "surprised"
+    elif any(w in prompt for w in ("laugh", "funny", "joke")):
+        action, mood = "laugh", "laugh"
+    elif any(w in prompt for w in ("shock", "surprise", "scared", "mosquito")):
+        action, mood = "surprised", "surprised"
+    return {
+        "spec": make_spec("blue", "blue"),
+        "action": action,
+        "x0": 0.22 if scene_idx % 2 == 0 else 0.70,
+        "x1": 0.70 if scene_idx % 2 == 0 else 0.22,
+        "facing": 1 if scene_idx % 2 == 0 else -1,
+        "mood": mood,
+    }
+
+
+async def build_rig_video(storyboard, output_mp4):
+    """Render every scene with the procedural stickman rig and a drawn cartoon set."""
+    from rig import FW, FH, render_scene
+    tmp_dir = tempfile.mkdtemp(prefix="stickman_rig_")
+    segments = []
+    try:
+        for idx, scene in enumerate(storyboard["scenes"]):
+            print(f"  Rig scene {idx + 1}/{len(storyboard['scenes'])}")
+            audio = os.path.join(tmp_dir, f"audio_{idx}.mp3")
+            caption = os.path.join(tmp_dir, f"caption_{idx}.png")
+            segment = os.path.join(tmp_dir, f"scene_{idx}.mp4")
+            audio_duration = await synthesize_scene_audio(scene["narration"], audio)
+            duration = max(2.5, audio_duration + 0.45)
+            create_caption_overlay_png(scene["narration"], caption)
+            bg = make_cartoon_background(scene, idx)
+            actor = _scene_actor(idx, scene)
+            cmd = [
+                "ffmpeg", "-y",
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{FW}x{FH}",
+                "-r", str(FPS), "-i", "pipe:0",
+                "-i", audio, "-loop", "1", "-i", caption,
+                "-filter_complex",
+                f"[2:v]scale={FW}:{FH}[cap];[0:v][cap]overlay=0:0:shortest=1,format=yuv420p[v]",
+                "-map", "[v]", "-map", "1:a", "-t", f"{duration:.2f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:a", "aac", "-b:a", "160k", "-shortest", segment
+            ]
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                render_scene(bg, [actor], 0.64, duration, FPS, proc.stdin.write)
+                proc.stdin.close()
+                err = proc.stderr.read().decode("utf-8", errors="replace")
+                code = proc.wait()
+                if code != 0:
+                    raise RuntimeError(f"FFmpeg scene {idx+1} failed: {err[-2500:]}")
+            except Exception:
+                if proc.poll() is None:
+                    proc.kill()
+                raise
+            segments.append(segment)
+
+        concat = os.path.join(tmp_dir, "concat.txt")
+        with open(concat, "w", encoding="utf-8") as f:
+            for path in segments:
+                f.write("file '" + path.replace("\\", "/").replace("'", "'\\''") + "'\n")
+        subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",concat,"-c","copy",output_mp4], check=True)
+        print(f"Cartoon test video ready: {output_mp4}")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 # --- 4. ASSEMBLE VIDEO WITH SUBTITLES ---
 async def build_video(storyboard, output_mp4):
+    if os.environ.get('MOTION', 'rig').strip().lower() == 'rig':
+        return await build_rig_video(storyboard, output_mp4)
     tmp_dir = tempfile.mkdtemp()
     segment_files = []
     flow_files = _list_flow_assets(FLOW_DIR)
@@ -432,7 +569,7 @@ async def main():
     print("2. Building video from Google Flow folder + voiceover + captions...")
     await build_video(storyboard, OUTPUT_MP4)
 
-    if ENABLE_YOUTUBE_UPLOAD:
+    if ENABLE_YOUTUBE_UPLOAD and os.environ.get("ALLOW_YOUTUBE_UPLOAD", "false").strip().lower() == "true":
         print("3. Uploading to YouTube...")
         upload_to_youtube(OUTPUT_MP4, storyboard)
     else:
