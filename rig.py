@@ -299,29 +299,24 @@ def draw_actor(d, spec, pose, f, x, ground, t):
         d.ellipse(((sx - 21 * k) * S, (sy - 6 * k) * S, (sx + 21 * k) * S, (sy + 11 * k) * S), fill=spec["sole"] + (255,), outline=black, width=int(2.5 * S))
         d.ellipse(((sx - 21 * k) * S, (sy - 11 * k) * S, (sx + 21 * k) * S, (sy + 6 * k) * S), fill=spec["shoe"] + (255,), outline=black, width=int(2.5 * S))
 
-    # torso (t-shirt)
+    # clean stick-figure body: bold continuous black limbs, no bulky coloured torso.
     hx, hy = pts["hip"]
     sx, sy = pts["sho"]
-    ax, ay = sx - hx, sy - hy
-    n = math.hypot(ax, ay) or 1
-    nx, ny = -ay / n, ax / n
-    SW, HW = 20 * k, 16 * k
-    d.polygon([P((sx + nx * SW, sy + ny * SW)), P((sx - nx * SW, sy - ny * SW)),
-               P((hx - nx * HW, hy - ny * HW)), P((hx + nx * HW, hy + ny * HW))], fill=shirt)
-    # neck stub
-    limb(pts["sho"], pts["neck"], 8 * k, black)
-
-    # near arm
-    limb(pts["sho"], pts["ra_e"], 9 * k, black)
-    limb(pts["ra_e"], pts["ra_h"], 9 * k, black)
-    for side in ("l", "r"):  # sleeves
-        e = pts[f"{side}a_e"]
-        m = (sx + (e[0] - sx) * 0.5, sy + (e[1] - sy) * 0.5)
-        limb(pts["sho"], m, 18 * k, shirt)
+    limb(pts["sho"], pts["hip"], 15 * k, black)
+    # shoulders and hip joints are rounded for a smooth, connected silhouette.
+    for joint in (pts["sho"], pts["hip"]):
+        jx, jy = P(joint)
+        jr = 9 * k * S
+        d.ellipse((jx-jr,jy-jr,jx+jr,jy+jr),fill=black)
+    # Arms are simple tapered-looking stick limbs with clear elbow articulation.
+    limb(pts["sho"], pts["la_e"], 12 * k, black)
+    limb(pts["la_e"], pts["la_h"], 12 * k, black)
+    limb(pts["sho"], pts["ra_e"], 12 * k, black)
+    limb(pts["ra_e"], pts["ra_h"], 12 * k, black)
     for side in ("l", "r"):
         hx2, hy2 = P(pts[f"{side}a_h"])
-        r = 9 * k * S
-        d.ellipse((hx2 - r, hy2 - r, hx2 + r, hy2 + r), fill=black)
+        r = 10 * k * S
+        d.ellipse((hx2-r,hy2-r,hx2+r,hy2+r),fill=black)
 
     # props
     rh = pts["ra_h"]
