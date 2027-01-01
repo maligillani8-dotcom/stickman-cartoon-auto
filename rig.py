@@ -324,8 +324,8 @@ def render_scene(bg: Image.Image, actors: list, ground_frac: float, dur: float, 
             else:
                 x = a["x0"]
             pose = pose_for(a["action"], t, a.get("mood"))
-            if "talk_start" in a or "talk_end" in a:
-                pose["talking"] = float(a.get("talk_start", 0)) <= t <= float(a.get("talk_end", 0))
+            if "talk_intervals" in a:
+                pose["talking"] = any(begin <= t <= finish for begin, finish in a["talk_intervals"])
             draw_actor(d, a["spec"], pose, a["facing"], x * FW, ground, t)
         frame = bg.copy()
         frame.alpha_composite(layer.reduce(SS))
