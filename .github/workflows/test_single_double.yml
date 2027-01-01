@@ -1,9 +1,7 @@
 name: Test Single and Double Stickman
 
+# Manual only: avoid spending GitHub Actions minutes on every code push.
 on:
-  push:
-    branches:
-      - camping-cartoon-test
   workflow_dispatch:
 
 permissions:
@@ -25,6 +23,8 @@ jobs:
     steps:
       - name: Checkout test branch
         uses: actions/checkout@v4
+        with:
+          ref: camping-cartoon-test
 
       - name: Set up Python
         uses: actions/setup-python@v5
