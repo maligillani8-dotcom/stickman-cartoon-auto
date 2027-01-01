@@ -192,6 +192,55 @@ def generate_storyboard():
 
 
 # --- 2. GENERATE AUDIO ---
+def extract_cartoon_lipsync_curves(audio_path, work_dir):
+    """Use Cartoon Lip Sync's offline CLI to analyse speech into continuous mouth curves."""
+    exe = (os.environ.get("CARTOON_LIPSYNC_EXE") or "").strip().strip('"')
+    required = os.environ.get("CARTOON_LIPSYNC_REQUIRED", "false").strip().lower() == "true"
+    if not exe:
+        if required:
+            raise RuntimeError("CARTOON_LIPSYNC_EXE is required but was not configured.")
+        print("    Cartoon Lip Sync CLI not configured; using built-in mouth animation.")
+        return None
+    if not os.path.isfile(exe):
+        message = f"Cartoon Lip Sync executable not found: {exe}"
+        if required:
+            raise RuntimeError(message)
+        print("    " + message + "; using built-in mouth animation.")
+        return None
+
+    curves_path = os.path.join(work_dir, "mouth_curves.json")
+    result = subprocess.run(
+        [exe, "curves", audio_path, curves_path, "--filter"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0 or not os.path.isfile(curves_path):
+        details = (result.stderr or result.stdout or "No CLI details returned.")[-3000:]
+        if required:
+            raise RuntimeError(f"Cartoon Lip Sync curve analysis failed: {details}")
+        print(f"    Cartoon Lip Sync analysis failed; using built-in mouth animation: {details}")
+        return None
+
+    try:
+        with open(curves_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        samples = data.get("curves")
+        rate = float(data.get("rate_hz", 0))
+        if not isinstance(samples, list) or not samples or rate <= 0:
+            raise ValueError("Missing or invalid rate_hz/curves in CLI output.")
+        if any(not isinstance(row, list) or len(row) < 3 for row in samples[:5]):
+            raise ValueError("Unexpected mouth-curve sample format.")
+        print(f"    Cartoon Lip Sync analysed {len(samples)} mouth samples at {rate:g} Hz.")
+        return data
+    except Exception as exc:
+        if required:
+            raise RuntimeError(f"Invalid Cartoon Lip Sync curve output: {exc}") from exc
+        print(f"    Invalid Cartoon Lip Sync curve output; using built-in mouth animation: {exc}")
+        return None
+
+
 def get_audio_duration(filepath):
     if not os.path.exists(filepath) or os.path.getsize(filepath) < 500:
         return 0.0
@@ -455,12 +504,14 @@ async def build_rig_video(storyboard, output_mp4):
                 raise RuntimeError(f"Dialogue audio join failed: {(joined.stderr or '')[-2000:]}")
             audio_duration = get_audio_duration(audio)
             duration = max(2.5, audio_duration + 0.35)
+            mouth_curves = extract_cartoon_lipsync_curves(audio, tmp_dir)
             bg = make_cartoon_background(scene, idx)
             actors = _scene_actors(idx, scene, turns)
             for actor in actors:
                 speaker = "green" if actor["spec"]["shirt"] == (67, 160, 71) else "blue"
                 spans = [(begin, finish) for who, begin, finish in intervals if who == speaker]
                 actor["talk_intervals"] = spans
+                actor["mouth_curves"] = mouth_curves
             cmd = [
                 "ffmpeg", "-y",
                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{FW}x{FH}",
