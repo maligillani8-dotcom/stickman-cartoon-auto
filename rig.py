@@ -8,7 +8,7 @@ import math
 from PIL import Image, ImageDraw
 
 FW, FH, SS = 720, 1280, 2          # frame size (later scaled to 1080x1920) and supersampling
-SC = 1.5                           # overall character size
+SC = 1.2                           # overall character size
 
 ACTIONS = ["idle", "walk", "run", "sneak", "wave", "point", "dig", "sit",
            "laugh", "surprised", "jump", "fall", "angry", "cry"]
@@ -154,7 +154,7 @@ def _face(d, head, hr, f, mood, t, ang, S):
         sn, co = math.sin(ang), math.cos(ang)
         return ((head[0] + x * co - y * sn) * S, (head[1] + x * sn + y * co) * S)
 
-    w = max(2, int(0.07 * hr * S))
+    w = max(2, int(0.055 * hr * S))
     blink = mood in ("happy", "smug", "sad", "angry") and (t % 3.2) < 0.12
     eyes = [(0.14, -0.12), (0.56, -0.12)]
 
@@ -191,13 +191,19 @@ def _face(d, head, hr, f, mood, t, ang, S):
 
     mx, my = T(0.36, 0.40)
     a, b = 0.26 * hr * S, 0.17 * hr * S
-    if mood in ("happy", "smug"):
+    # Speech mouth: animated open/close while the character's own dialogue plays.
+    talking = (math.sin(t * 11.5) + 0.38 * math.sin(t * 19.0)) > 0.12
+    if talking:
+        open_h = b * (0.62 + 0.38 * abs(math.sin(t * 8.0)))
+        d.ellipse((mx - a * 0.52, my - open_h, mx + a * 0.52, my + open_h),
+                  fill=INK)
+    elif mood in ("happy", "smug"):
         d.arc((mx - a, my - b, mx + a, my + b), 20, 160, fill=INK, width=w)
     elif mood == "laugh":
         d.chord((mx - a, my - b * 1.3, mx + a, my + b * 1.3), 0, 180, fill=INK)
     elif mood in ("surprised", "dizzy"):
         d.ellipse((mx - a * .45, my - b * .9, mx + a * .45, my + b * .9), fill=INK)
-    else:  # angry / sad
+    else:
         d.arc((mx - a, my - b * .2, mx + a, my + b * 1.8), 200, 340, fill=INK, width=w)
 
 
@@ -232,11 +238,11 @@ def draw_actor(d, spec, pose, f, x, ground, t):
         limb(seat_b, (seat_b[0] - f * 30 * k, ground), 7 * k, gray)
 
     # far arm + legs
-    limb(pts["la_e"], pts["la_h"], 13 * k, black)
-    limb(pts["sho"], pts["la_e"], 13 * k, black)
+    limb(pts["la_e"], pts["la_h"], 9 * k, black)
+    limb(pts["sho"], pts["la_e"], 9 * k, black)
     for side in ("l", "r"):
-        limb(pts["hip"], pts[f"{side}l_k"], 14 * k, black)
-        limb(pts[f"{side}l_k"], pts[f"{side}l_a"], 14 * k, black)
+        limb(pts["hip"], pts[f"{side}l_k"], 10 * k, black)
+        limb(pts[f"{side}l_k"], pts[f"{side}l_a"], 10 * k, black)
         ax, ay = pts[f"{side}l_a"]
         sx, sy = ax + f * 13 * k, ay + 5 * k
         d.ellipse(((sx - 21 * k) * S, (sy - 6 * k) * S, (sx + 21 * k) * S, (sy + 11 * k) * S), fill=spec["sole"] + (255,), outline=black, width=int(2.5 * S))
@@ -248,19 +254,19 @@ def draw_actor(d, spec, pose, f, x, ground, t):
     ax, ay = sx - hx, sy - hy
     n = math.hypot(ax, ay) or 1
     nx, ny = -ay / n, ax / n
-    SW, HW = 27 * k, 21 * k
+    SW, HW = 20 * k, 16 * k
     d.polygon([P((sx + nx * SW, sy + ny * SW)), P((sx - nx * SW, sy - ny * SW)),
                P((hx - nx * HW, hy - ny * HW)), P((hx + nx * HW, hy + ny * HW))], fill=shirt)
     # neck stub
     limb(pts["sho"], pts["neck"], 8 * k, black)
 
     # near arm
-    limb(pts["sho"], pts["ra_e"], 13 * k, black)
-    limb(pts["ra_e"], pts["ra_h"], 13 * k, black)
+    limb(pts["sho"], pts["ra_e"], 9 * k, black)
+    limb(pts["ra_e"], pts["ra_h"], 9 * k, black)
     for side in ("l", "r"):  # sleeves
         e = pts[f"{side}a_e"]
         m = (sx + (e[0] - sx) * 0.5, sy + (e[1] - sy) * 0.5)
-        limb(pts["sho"], m, 24 * k, shirt)
+        limb(pts["sho"], m, 18 * k, shirt)
     for side in ("l", "r"):
         hx2, hy2 = P(pts[f"{side}a_h"])
         r = 9 * k * S
