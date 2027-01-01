@@ -1,6 +1,7 @@
 import os
 import json
 import math
+import random
 import time
 import asyncio
 import subprocess
@@ -8,6 +9,7 @@ import tempfile
 import shutil
 import urllib.request
 from PIL import Image, ImageDraw, ImageFont
+import rig
 import edge_tts
 from google import genai
 from google.genai import types
@@ -157,34 +159,35 @@ def generate_storyboard():
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             past_topics = json.load(f)
 
-    if os.path.exists(FIRST_VIDEO_JSON):
-        with open(FIRST_VIDEO_JSON, "r", encoding="utf-8") as f:
-            raw_first = f.read()
-        data = _parse_and_validate_storyboard(raw_first, past_topics)
-        print(f"    Loaded custom script from {FIRST_VIDEO_JSON}")
+    # Test phase uses a curated funny-topic list; no generic narrator story prompts.
+    topic_file = os.environ.get("TOPIC_LIST_FILE", "topic_list.json")
+    if os.path.exists(topic_file):
+        with open(topic_file, "r", encoding="utf-8") as f:
+            topic_data = json.load(f)
+        choices = topic_data.get("topics", [])
+        if not choices:
+            raise RuntimeError("topic_list.json contains no topics")
+        requested = (os.environ.get("STICKMAN_TOPIC") or "random").strip()
+        if requested and requested.lower() != "random":
+            selected = next((x for x in choices if x["topic"] == requested), None)
+            if selected is None:
+                raise RuntimeError(f"Unknown selected topic: {requested}")
+        else:
+            unused = [x for x in choices if x["topic"] not in past_topics]
+            selected = random.choice(unused or choices)
+        data = dict(selected)
+        data.setdefault("title", data["topic"] + " #Shorts")
+        data.setdefault("description", data["topic"] + " #Stickman #Funny #Shorts")
+        data.setdefault("tags", ["stickman", "funny", "cartoon", "animation", "shorts"])
+        data["scenes"] = data["scenes"][:max(1, int(os.environ.get("N_SCENES") or len(data["scenes"])))]
+        if data["topic"] not in past_topics:
+            past_topics.append(data["topic"])
+            with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+                json.dump(past_topics, f, indent=2, ensure_ascii=False)
+        print("    Selected funny topic: " + data["topic"])
         return data
 
-    prompt = _build_storyboard_prompt(past_topics)
-    providers = [
-        ("Gemini", lambda: _try_gemini_storyboard(prompt)),
-        ("Groq", lambda: _try_openai_compatible_storyboard(
-            "[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)", GROQ_API_KEY, "llama-3.3-70b-versatile", prompt
-        )),
-        ("OpenRouter", lambda: _try_openai_compatible_storyboard(
-            "[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)", OPENROUTER_API_KEY, "openrouter/free", prompt,
-            extra_headers={"HTTP-Referer": "[https://github.com](https://github.com)", "X-Title": "Stickman Flow Auto"},
-        )),
-    ]
-
-    errors = []
-    for name, fn in providers:
-        try:
-            data = _parse_and_validate_storyboard(fn(), past_topics)
-            print(f"    Storyboard generated via {name}")
-            return data
-        except Exception as exc:
-            errors.append(f"{name}: {exc}")
-    raise RuntimeError("All storyboard providers failed: " + " | ".join(errors))
+    raise RuntimeError("topic_list.json is missing; refusing to fall back to the old fixed camping story.")
 
 
 # --- 2. GENERATE AUDIO ---
@@ -323,8 +326,146 @@ def resolve_scene_asset(scene, scene_idx, tmp_dir, flow_files):
     return ("image", out_png)
 
 
+
+
+# --- 4A. REFERENCE-STYLE CARTOON BACKGROUND + RIG ANIMATION ---
+def make_cartoon_background(scene, scene_idx):
+    """Draw a colourful hand-made 2D cartoon set matched to the topic."""
+    from rig import FW, FH
+    kind = (scene.get("background") or "park").lower()
+    palettes = {
+        "supermarket": ((110,190,245),(175,175,165)), "office": ((115,185,235),(155,155,160)),
+        "bedroom": ((24,43,105),(115,85,135)), "kitchen": ((130,205,235),(185,175,155)),
+        "gym": ((70,115,185),(95,95,105)), "park": ((65,155,220),(30,175,65)),
+        "street": ((95,175,230),(70,135,75)), "school": ((90,175,225),(45,150,70))
+    }
+    sky, ground = palettes.get(kind, palettes["park"])
+    bg = Image.new("RGBA",(FW,FH),sky+(255,))
+    d = ImageDraw.Draw(bg,"RGBA")
+    for y in range(850):
+        t=y/850
+        col=tuple(int(sky[i]*(1-t)+sky[i]*0.78*t) for i in range(3))+(255,)
+        d.line((0,y,FW,y),fill=col)
+    if kind=="bedroom":
+        for n in range(38):
+            x=(n*131+scene_idx*17)%FW; y=(n*71+29)%700
+            d.ellipse((x,y,x+4,y+4),fill=(255,245,190,255))
+        d.ellipse((520,75,625,180),fill=(255,232,145,255))
+        d.ellipse((555,55,650,160),fill=sky+(255,))
+    else:
+        d.ellipse((525,75,650,200),fill=(255,224,105,255))
+        for x,y in ((90,150),(300,230),(560,280)):
+            d.ellipse((x,y,x+120,y+35),fill=(255,255,255,180))
+            d.ellipse((x+25,y-18,x+85,y+30),fill=(255,255,255,190))
+    d.rectangle((0,850,FW,FH),fill=ground+(255,))
+    d.line((0,850,FW,850),fill=(25,70,55,255),width=7)
+    if kind in ("supermarket","kitchen"):
+        d.rectangle((45,430,675,820),fill=(215,225,230,255),outline=(35,45,55,255),width=7)
+        for y in (535,665,785):
+            d.rectangle((55,y,665,y+13),fill=(105,65,42,255))
+            for j in range(8):
+                x=75+j*72
+                d.rounded_rectangle((x,y-75,x+42,y),radius=6,fill=[(235,75,65,255),(255,190,40,255),(55,145,220,255),(65,180,95,255)][j%4],outline=(35,45,55,255),width=3)
+    elif kind=="office":
+        d.rectangle((65,520,655,555),fill=(95,55,35,255))
+        d.rectangle((100,555,125,850),fill=(95,55,35,255)); d.rectangle((590,555,615,850),fill=(95,55,35,255))
+        d.rectangle((300,330,530,500),fill=(35,45,65,255),outline=(25,25,25,255),width=8)
+        d.rectangle((320,350,510,475),fill=(90,180,225,255))
+    elif kind=="bedroom":
+        d.rectangle((100,740,620,960),fill=(80,55,120,255),outline=(25,25,35,255),width=7)
+        d.rectangle((120,680,320,805),fill=(240,235,220,255),outline=(35,35,45,255),width=5)
+        d.rectangle((320,770,610,870),fill=(40,140,175,255))
+    elif kind=="gym":
+        d.rectangle((60,720,660,770),fill=(45,45,55,255))
+        for x in (160,560):
+            d.rectangle((x-18,630,x+18,830),fill=(35,35,45,255))
+            d.ellipse((x-55,610,x-15,690),fill=(35,35,45,255)); d.ellipse((x+15,610,x+55,690),fill=(35,35,45,255))
+    else:
+        for x,h in ((0,450),(150,520),(500,480),(610,390)):
+            d.rectangle((x,850-h,x+115,850),fill=(65,105,150,255),outline=(35,55,75,255),width=4)
+        for x in (65,640):
+            d.rectangle((x-8,690,x+8,860),fill=(100,60,30,255))
+            d.polygon([(x,520),(x-65,735),(x+65,735)],fill=(10,105,65,255),outline=(15,55,40,255))
+    for n in range(20):
+        x=(n*97+21)%FW; y=875+(n*61)%370
+        d.line((x,y,x-8,y-15),fill=(15,100,35,255),width=3)
+        d.line((x,y,x+8,y-18),fill=(15,100,35,255),width=3)
+    return bg
+
+def _scene_actor(scene_idx, scene):
+    from rig import make_spec
+    actions = ["walk", "point", "surprised", "run", "laugh", "idle"]
+    action = scene.get("action") or actions[scene_idx % len(actions)]
+    mood = scene.get("mood") or ("surprised" if action=="surprised" else "happy")
+    return {"spec": make_spec("blue","blue"), "action": action,
+            "x0": float(scene.get("x",0.28)), "x1": float(scene.get("x_end",0.68 if action in ("walk","run","sneak") else scene.get("x",0.28))),
+            "facing": int(scene.get("facing",1)), "mood": mood}
+
+async def build_rig_video(storyboard, output_mp4):
+    """Render every scene with the procedural stickman rig and a drawn cartoon set."""
+    from rig import FW, FH, render_scene
+    tmp_dir = tempfile.mkdtemp(prefix="stickman_rig_")
+    segments = []
+    try:
+        for idx, scene in enumerate(storyboard["scenes"]):
+            print(f"  Rig scene {idx + 1}/{len(storyboard['scenes'])}")
+            audio = os.path.join(tmp_dir, f"audio_{idx}.mp3")
+            segment = os.path.join(tmp_dir, f"scene_{idx}.mp4")
+            dialogue = scene.get("dialogue") or scene.get("narration", "")
+            audio_duration = await synthesize_scene_audio(dialogue, audio)
+            duration = max(2.5, audio_duration + 0.45)
+            bg = make_cartoon_background(scene, idx)
+            actor = _scene_actor(idx, scene)
+            cmd = [
+                "ffmpeg", "-y",
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{FW}x{FH}",
+                "-r", str(FPS), "-i", "pipe:0",
+                "-i", audio,
+                "-vf", "scale=1080:1920,format=yuv420p",
+                "-map", "0:v", "-map", "1:a", "-t", f"{duration:.2f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:a", "aac", "-b:a", "160k", "-shortest", segment
+            ]
+            # Render frames to a temporary raw-video file first. Streaming frames
+            # through stdin can raise BrokenPipeError if FFmpeg exits early; using
+            # a file lets FFmpeg report its real error and avoids pipe deadlocks.
+            raw_video = os.path.join(tmp_dir, f"scene_{idx}.rgb")
+            with open(raw_video, "wb") as raw_out:
+                render_scene(bg, [actor], 0.64, duration, FPS, raw_out.write)
+
+            cmd[cmd.index("pipe:0")] = raw_video
+            result = subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"FFmpeg scene {idx+1} failed (exit {result.returncode}): "
+                    f"{(result.stderr or '')[-5000:]}"
+                )
+            try:
+                os.remove(raw_video)
+            except OSError:
+                pass
+            segments.append(segment)
+
+        concat = os.path.join(tmp_dir, "concat.txt")
+        with open(concat, "w", encoding="utf-8") as f:
+            for path in segments:
+                f.write("file '" + path.replace("\\", "/").replace("'", "'\\''") + "'\n")
+        subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",concat,"-c","copy",output_mp4], check=True)
+        print(f"Cartoon test video ready: {output_mp4}")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 # --- 4. ASSEMBLE VIDEO WITH SUBTITLES ---
 async def build_video(storyboard, output_mp4):
+    if os.environ.get('MOTION', 'rig').strip().lower() == 'rig':
+        return await build_rig_video(storyboard, output_mp4)
     tmp_dir = tempfile.mkdtemp()
     segment_files = []
     flow_files = _list_flow_assets(FLOW_DIR)
@@ -432,7 +573,7 @@ async def main():
     print("2. Building video from Google Flow folder + voiceover + captions...")
     await build_video(storyboard, OUTPUT_MP4)
 
-    if ENABLE_YOUTUBE_UPLOAD:
+    if ENABLE_YOUTUBE_UPLOAD and os.environ.get("ALLOW_YOUTUBE_UPLOAD", "false").strip().lower() == "true":
         print("3. Uploading to YouTube...")
         upload_to_youtube(OUTPUT_MP4, storyboard)
     else:

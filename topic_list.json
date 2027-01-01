@@ -1,0 +1,184 @@
+{
+  "topics": [
+    {
+      "topic": "I Tried to Save Money... Then I Entered a Supermarket 😂",
+      "title": "I Tried to Save Money... Then I Entered a Supermarket 😂 #Shorts",
+      "scenes": [
+        {
+          "dialogue": "Today I am saving every penny. Nothing can tempt me!",
+          "background": "supermarket",
+          "action": "walk",
+          "mood": "smug"
+        },
+        {
+          "dialogue": "Wait... why are these snacks looking directly at me?",
+          "background": "supermarket",
+          "action": "surprised",
+          "mood": "surprised"
+        },
+        {
+          "dialogue": "I will buy just one thing. Just one. Promise!",
+          "background": "supermarket",
+          "action": "point",
+          "mood": "happy"
+        },
+        {
+          "dialogue": "How did I end up with a trolley full of snacks?",
+          "background": "supermarket",
+          "action": "fall",
+          "mood": "dizzy"
+        },
+        {
+          "dialogue": "My savings are gone... but at least I have biscuits!",
+          "background": "supermarket",
+          "action": "laugh",
+          "mood": "laugh"
+        }
+      ]
+    },
+    {
+      "topic": "My Alarm Clock Became My Worst Enemy 😂",
+      "title": "My Alarm Clock Became My Worst Enemy 😂 #Shorts",
+      "scenes": [
+        {
+          "dialogue": "Tomorrow I am waking up at five. New life starts now!",
+          "background": "bedroom",
+          "action": "point",
+          "mood": "smug"
+        },
+        {
+          "dialogue": "Five AM already? No, no, that cannot be real!",
+          "background": "bedroom",
+          "action": "surprised",
+          "mood": "surprised"
+        },
+        {
+          "dialogue": "Just five more minutes. I deserve five more minutes.",
+          "background": "bedroom",
+          "action": "sit",
+          "mood": "sad"
+        },
+        {
+          "dialogue": "Why is the alarm getting louder? Make it stop!",
+          "background": "bedroom",
+          "action": "angry",
+          "mood": "angry"
+        },
+        {
+          "dialogue": "Good morning... wait, it is already afternoon?!",
+          "background": "bedroom",
+          "action": "fall",
+          "mood": "dizzy"
+        }
+      ]
+    },
+    {
+      "topic": "I Joined the Gym and Immediately Regretted It 😂",
+      "title": "I Joined the Gym and Immediately Regretted It 😂 #Shorts",
+      "scenes": [
+        {
+          "dialogue": "New month, new me. I am going to get super fit!",
+          "background": "gym",
+          "action": "walk",
+          "mood": "happy"
+        },
+        {
+          "dialogue": "That weight looks small. I can lift that easily.",
+          "background": "gym",
+          "action": "point",
+          "mood": "smug"
+        },
+        {
+          "dialogue": "Okay... why is it not moving? Help!",
+          "background": "gym",
+          "action": "surprised",
+          "mood": "surprised"
+        },
+        {
+          "dialogue": "I think my muscles have officially resigned.",
+          "background": "gym",
+          "action": "fall",
+          "mood": "sad"
+        },
+        {
+          "dialogue": "Tomorrow I will train again. Maybe. Probably not.",
+          "background": "gym",
+          "action": "laugh",
+          "mood": "laugh"
+        }
+      ]
+    },
+    {
+      "topic": "I Pretended to Work When the Boss Walked In 😂",
+      "title": "I Pretended to Work When the Boss Walked In 😂 #Shorts",
+      "scenes": [
+        {
+          "dialogue": "Finally, a quiet day. Time to do absolutely nothing!",
+          "background": "office",
+          "action": "sit",
+          "mood": "smug"
+        },
+        {
+          "dialogue": "Wait! Footsteps! The boss is coming!",
+          "background": "office",
+          "action": "surprised",
+          "mood": "surprised"
+        },
+        {
+          "dialogue": "Quick, open a spreadsheet. Look professional!",
+          "background": "office",
+          "action": "run",
+          "mood": "surprised"
+        },
+        {
+          "dialogue": "Yes boss, I am working on a very important report.",
+          "background": "office",
+          "action": "point",
+          "mood": "happy"
+        },
+        {
+          "dialogue": "The report is just a blank page. I am a genius!",
+          "background": "office",
+          "action": "laugh",
+          "mood": "laugh"
+        }
+      ]
+    },
+    {
+      "topic": "I Tried Cooking One Egg and Made a Disaster 😂",
+      "title": "I Tried Cooking One Egg and Made a Disaster 😂 #Shorts",
+      "scenes": [
+        {
+          "dialogue": "Today I am becoming a master chef. Watch this!",
+          "background": "kitchen",
+          "action": "point",
+          "mood": "smug"
+        },
+        {
+          "dialogue": "One egg, a little oil, and a tiny bit of confidence.",
+          "background": "kitchen",
+          "action": "walk",
+          "mood": "happy"
+        },
+        {
+          "dialogue": "Why is the pan smoking? Is that supposed to happen?",
+          "background": "kitchen",
+          "action": "surprised",
+          "mood": "surprised"
+        },
+        {
+          "dialogue": "The egg is on the ceiling. How did it get up there?",
+          "background": "kitchen",
+          "action": "angry",
+          "mood": "angry"
+        },
+        {
+          "dialogue": "Dinner is cancelled. I am ordering pizza!",
+          "background": "kitchen",
+          "action": "laugh",
+          "mood": "laugh"
+        }
+      ]
+    }
+  ]
+}

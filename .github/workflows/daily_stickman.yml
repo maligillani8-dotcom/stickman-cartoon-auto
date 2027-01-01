@@ -1,20 +1,21 @@
 name: Daily Stickman Short
 
 on:
-  schedule:
-    - cron: "30 11 * * *"   # 11:30 UTC = 4:30 PM Pakistan time
-  workflow_dispatch:         # manual "Run workflow" button
+  workflow_dispatch:         # manual test only; no automatic schedule
     inputs:
-      motion:
-        description: "rig = code-drawn moving stickmen | ai = AI video clips | still = old still images"
+      topic:
+        description: "Choose a funny Stickman story topic"
         type: choice
-        default: rig
         options:
-          - rig
-          - ai
-          - still
+          - random
+          - "I Tried to Save Money... Then I Entered a Supermarket 😂"
+          - "My Alarm Clock Became My Worst Enemy 😂"
+          - "I Joined the Gym and Immediately Regretted It 😂"
+          - "I Pretended to Work When the Boss Walked In 😂"
+          - "I Tried Cooking One Egg and Made a Disaster 😂"
+        default: random
       scenes:
-        description: "number of scenes (empty = default; for ai mode try 1 first, it costs credits)"
+        description: "Number of scenes (leave empty for all scenes)"
         type: string
         default: ""
 
@@ -55,12 +56,12 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          MOTION: ${{ github.event.inputs.motion || 'rig' }}
+          MOTION: rig
           N_SCENES: ${{ github.event.inputs.scenes }}
+          STICKMAN_TOPIC: ${{ github.event.inputs.topic }}
           DIALOGUE_LANG: Urdu
-          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
-          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
-          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          ENABLE_YOUTUBE_UPLOAD: "false"
+          ALLOW_YOUTUBE_UPLOAD: "false"
           YOUTUBE_PRIVACY: private
         run: python main.py
 
