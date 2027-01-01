@@ -8,11 +8,13 @@ on:
         type: choice
         options:
           - random
-          - "I Tried to Save Money... Then I Entered a Supermarket 😂"
-          - "My Alarm Clock Became My Worst Enemy 😂"
-          - "I Joined the Gym and Immediately Regretted It 😂"
-          - "I Pretended to Work When the Boss Walked In 😂"
-          - "I Tried Cooking One Egg and Made a Disaster 😂"
+          - "سپر مارکیٹ میں بچت کا منصوبہ 😂"
+          - "الارم گھڑی میری دشمن بن گئی 😂"
+          - "جم گیا اور فوراً پچھتایا 😂"
+          - "باس آتے ہی کام کرنے کا ڈرامہ 😂"
+          - "ایک انڈا پکایا اور کچن تباہ 😂"
+          - "دو دوست اور ایک آخری پیزا 😂"
+          - "دو دوست اور ایک ہی چھتری 😂"
         default: random
       scenes:
         description: "Number of scenes (leave empty for all scenes)"
