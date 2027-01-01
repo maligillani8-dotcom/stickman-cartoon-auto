@@ -429,7 +429,7 @@ async def build_rig_video(storyboard, output_mp4):
                 "-r", str(FPS), "-i", "pipe:0",
                 "-i", audio, "-loop", "1", "-i", caption,
                 "-filter_complex",
-                f"[2:v]scale={FW}:{FH}[cap];[0:v][cap]overlay=0:0:shortest=1,format=yuv420p[v]",
+                f"[2:v]scale={FW}:{FH}[cap];[0:v][cap]overlay=0:0:shortest=1,scale=1080:1920,format=yuv420p[v]",
                 "-map", "[v]", "-map", "1:a", "-t", f"{duration:.2f}",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
                 "-c:a", "aac", "-b:a", "160k", "-shortest", segment
