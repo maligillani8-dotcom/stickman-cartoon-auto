@@ -3,14 +3,6 @@ name: Daily Stickman Short
 on:
   workflow_dispatch:         # manual test only; no automatic schedule
     inputs:
-      motion:
-        description: "rig = code-drawn moving stickmen | ai = AI video clips | still = old still images"
-        type: choice
-        default: rig
-        options:
-          - rig
-          - ai
-          - still
       scenes:
         description: "number of scenes (empty = default; for ai mode try 1 first, it costs credits)"
         type: string
@@ -53,7 +45,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          MOTION: ${{ github.event.inputs.motion || 'rig' }}
+          MOTION: rig
           N_SCENES: ${{ github.event.inputs.scenes }}
           DIALOGUE_LANG: Urdu
           ENABLE_YOUTUBE_UPLOAD: "false"
