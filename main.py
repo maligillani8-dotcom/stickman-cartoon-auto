@@ -331,68 +331,77 @@ def resolve_scene_asset(scene, scene_idx, tmp_dir, flow_files):
 
 # --- 4A. REFERENCE-STYLE CARTOON BACKGROUND + RIG ANIMATION ---
 def make_cartoon_background(scene, scene_idx):
-    """Draw a colourful hand-made 2D cartoon set matched to the topic."""
+    """Draw a complete scene-specific set; indoor scenes contain no outdoor sky or grass."""
     from rig import FW, FH
     kind = (scene.get("background") or "park").lower()
-    palettes = {
-        "supermarket": ((110,190,245),(175,175,165)), "office": ((115,185,235),(155,155,160)),
-        "bedroom": ((24,43,105),(115,85,135)), "kitchen": ((130,205,235),(185,175,155)),
-        "gym": ((70,115,185),(95,95,105)), "park": ((65,155,220),(30,175,65)),
-        "street": ((95,175,230),(70,135,75)), "school": ((90,175,225),(45,150,70))
-    }
-    sky, ground = palettes.get(kind, palettes["park"])
-    bg = Image.new("RGBA",(FW,FH),sky+(255,))
+    indoor = kind in {"supermarket","office","bedroom","kitchen","gym","school"}
+    bg = Image.new("RGBA",(FW,FH),(225,230,235,255))
     d = ImageDraw.Draw(bg,"RGBA")
-    for y in range(850):
-        t=y/850
-        col=tuple(int(sky[i]*(1-t)+sky[i]*0.78*t) for i in range(3))+(255,)
-        d.line((0,y,FW,y),fill=col)
-    if kind=="bedroom":
-        for n in range(38):
+    if indoor:
+        walls = {"supermarket":(195,220,235),"office":(205,215,225),"bedroom":(95,85,145),
+                 "kitchen":(225,230,220),"gym":(95,105,125),"school":(215,225,235)}
+        floors = {"supermarket":(205,190,170),"office":(145,125,105),"bedroom":(110,90,135),
+                  "kitchen":(205,195,175),"gym":(85,90,100),"school":(175,160,135)}
+        d.rectangle((0,0,FW,900),fill=walls[kind]+(255,))
+        d.rectangle((0,900,FW,FH),fill=floors[kind]+(255,))
+        d.rectangle((0,0,FW,75),fill=(175,185,200,255))
+        d.line((0,900,FW,900),fill=(65,65,75,255),width=7)
+        for x in range(0,FW,120):
+            d.line((x,900,x-70,FH),fill=(145,135,125,130),width=3)
+        for y in (1000,1110,1220):
+            d.line((0,y,FW,y),fill=(145,135,125,110),width=3)
+    else:
+        d.rectangle((0,0,FW,850),fill=(65,155,220,255))
+        for n in range(34):
             x=(n*131+scene_idx*17)%FW; y=(n*71+29)%700
             d.ellipse((x,y,x+4,y+4),fill=(255,245,190,255))
         d.ellipse((520,75,625,180),fill=(255,232,145,255))
-        d.ellipse((555,55,650,160),fill=sky+(255,))
-    else:
-        d.ellipse((525,75,650,200),fill=(255,224,105,255))
-        for x,y in ((90,150),(300,230),(560,280)):
-            d.ellipse((x,y,x+120,y+35),fill=(255,255,255,180))
-            d.ellipse((x+25,y-18,x+85,y+30),fill=(255,255,255,190))
-    d.rectangle((0,850,FW,FH),fill=ground+(255,))
-    d.line((0,850,FW,850),fill=(25,70,55,255),width=7)
-    if kind in ("supermarket","kitchen"):
-        d.rectangle((45,430,675,820),fill=(215,225,230,255),outline=(35,45,55,255),width=7)
-        for y in (535,665,785):
-            d.rectangle((55,y,665,y+13),fill=(105,65,42,255))
-            for j in range(8):
-                x=75+j*72
-                d.rounded_rectangle((x,y-75,x+42,y),radius=6,fill=[(235,75,65,255),(255,190,40,255),(55,145,220,255),(65,180,95,255)][j%4],outline=(35,45,55,255),width=3)
+        d.rectangle((0,850,FW,FH),fill=(30,175,65,255))
+    if kind=="supermarket":
+        for y in (360,535,710):
+            d.rectangle((25,y,695,y+18),fill=(105,65,42,255),outline=(45,35,30,255),width=4)
+            for j in range(9):
+                x=42+j*72
+                col=[(235,75,65,255),(255,190,40,255),(55,145,220,255),(65,180,95,255)][(j+scene_idx)%4]
+                d.rounded_rectangle((x,y-105,x+45,y),radius=7,fill=col,outline=(35,45,55,255),width=4)
+        d.rectangle((0,825,FW,900),fill=(165,145,125,255))
+        d.rectangle((0,90,FW,160),fill=(185,35,45,255),outline=(50,30,30,255),width=5)
+        d.text((FW//2,108),"SUPERMARKET",anchor="mm",fill=(255,255,255,255))
     elif kind=="office":
-        d.rectangle((65,520,655,555),fill=(95,55,35,255))
-        d.rectangle((100,555,125,850),fill=(95,55,35,255)); d.rectangle((590,555,615,850),fill=(95,55,35,255))
-        d.rectangle((300,330,530,500),fill=(35,45,65,255),outline=(25,25,25,255),width=8)
-        d.rectangle((320,350,510,475),fill=(90,180,225,255))
+        d.rectangle((60,430,660,465),fill=(105,65,42,255))
+        d.rectangle((90,465,120,820),fill=(105,65,42,255)); d.rectangle((600,465,630,820),fill=(105,65,42,255))
+        d.rectangle((250,230,520,405),fill=(35,45,65,255),outline=(20,25,35,255),width=9)
+        d.rectangle((268,248,502,385),fill=(90,180,225,255))
     elif kind=="bedroom":
-        d.rectangle((100,740,620,960),fill=(80,55,120,255),outline=(25,25,35,255),width=7)
-        d.rectangle((120,680,320,805),fill=(240,235,220,255),outline=(35,35,45,255),width=5)
-        d.rectangle((320,770,610,870),fill=(40,140,175,255))
+        d.rectangle((100,650,650,875),fill=(90,60,130,255),outline=(35,25,50,255),width=8)
+        d.rectangle((125,590,340,740),fill=(245,235,215,255),outline=(45,35,45,255),width=6)
+        d.rectangle((340,735,640,865),fill=(45,130,175,255))
+        d.rectangle((35,180,245,430),fill=(45,65,115,255),outline=(30,30,55,255),width=8)
+        d.ellipse((175,205,225,255),fill=(255,230,150,255))
+    elif kind=="kitchen":
+        d.rectangle((0,500,FW,535),fill=(100,65,45,255))
+        for x in (35,180,325,470,615):
+            d.rectangle((x,260,x+110,500),fill=(230,235,225,255),outline=(80,85,90,255),width=6)
+        d.rectangle((75,680,645,745),fill=(90,90,100,255))
+        d.rectangle((100,745,130,900),fill=(75,75,85,255)); d.rectangle((590,745,620,900),fill=(75,75,85,255))
     elif kind=="gym":
-        d.rectangle((60,720,660,770),fill=(45,45,55,255))
-        for x in (160,560):
-            d.rectangle((x-18,630,x+18,830),fill=(35,35,45,255))
-            d.ellipse((x-55,610,x-15,690),fill=(35,35,45,255)); d.ellipse((x+15,610,x+55,690),fill=(35,35,45,255))
+        d.rectangle((70,760,650,810),fill=(45,45,55,255))
+        for x in (150,560):
+            d.rectangle((x-18,620,x+18,850),fill=(35,35,45,255))
+            d.ellipse((x-55,600,x-15,690),fill=(35,35,45,255)); d.ellipse((x+15,600,x+55,690),fill=(35,35,45,255))
+        d.rectangle((500,210,675,500),fill=(30,40,50,255))
+    elif kind=="school":
+        for x in (50,250,450):
+            d.rectangle((x,250,x+170,540),fill=(70,125,175,255),outline=(35,45,65,255),width=7)
+            d.line((x+85,250,x+85,540),fill=(35,45,65,255),width=5)
+        d.rectangle((150,620,570,670),fill=(105,65,42,255))
     else:
         for x,h in ((0,450),(150,520),(500,480),(610,390)):
-            d.rectangle((x,850-h,x+115,850),fill=(65,105,150,255),outline=(35,55,75,255),width=4)
+            d.polygon([(x,850-h),(x+115,850-h-90),(x+230,850)],fill=(65,105,150,255),outline=(35,55,75,255))
         for x in (65,640):
             d.rectangle((x-8,690,x+8,860),fill=(100,60,30,255))
             d.polygon([(x,520),(x-65,735),(x+65,735)],fill=(10,105,65,255),outline=(15,55,40,255))
-    for n in range(20):
-        x=(n*97+21)%FW; y=875+(n*61)%370
-        d.line((x,y,x-8,y-15),fill=(15,100,35,255),width=3)
-        d.line((x,y,x+8,y-18),fill=(15,100,35,255),width=3)
     return bg
-
 def _scene_actors(scene_idx, scene, dialogue_turns):
     from rig import make_spec
     action = scene.get("action") or ["walk","point","surprised","run","laugh"][scene_idx % 5]
