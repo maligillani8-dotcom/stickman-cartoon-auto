@@ -1,32 +1,39 @@
 {
-  "topic": "Why Smart People Stay Broke - Lifestyle Creep",
-  "title": "Why Smart People Stay Broke! 🧠💸 #Shorts #Psychology",
-  "description": "Earn more, spend more—here is the hidden trap keeping smart people broke.\n#Shorts #Stickman #MoneyHabits",
-  "tags": ["stickman", "animation", "psychology", "money", "shorts"],
+  "topic": "Stickman Went Camping... But the Mosquitoes Had Other Plans",
+  "title": "Stickman Went Camping... But Mosquitoes Had Other Plans 😂 #Shorts",
+  "description": "A peaceful night in the mountains turns into a hilarious mosquito battle! #Stickman #Cartoon #Camping #Shorts",
+  "tags": [
+    "stickman",
+    "cartoon",
+    "animation",
+    "camping",
+    "funny",
+    "shorts"
+  ],
   "scenes": [
     {
-      "narration": "Ever wonder why a guy making ten thousand a month still has zero savings?",
-      "image_prompt": "Stickman holding empty wallet with moth flying out"
+      "narration": "Our stickman finally escaped the noisy city for a peaceful night in the mountains.",
+      "image_prompt": "Blue-shirt stickman walks happily into a green mountain campsite at night carrying a backpack."
     },
     {
-      "narration": "The moment his salary goes up, his expenses magically rise to match it.",
-      "image_prompt": "Stickman between rising charts of gold coins and shopping bags"
+      "narration": "He sets up his little tent, checks everything twice, and proudly calls it home.",
+      "image_prompt": "Stickman works beside his tent, points proudly at the finished campsite and smiles."
     },
     {
-      "narration": "Psychologists call this Lifestyle Creep—upgrades slowly disguise themselves as basic needs.",
-      "image_prompt": "Stickman lounging in luxury chair with expensive coffee and phone"
+      "narration": "He crawls into his sleeping bag, closes his eyes, and dreams of a perfect night.",
+      "image_prompt": "Stickman sits sleepily inside the tent on a green sleeping bag under the moon."
     },
     {
-      "narration": "A bigger apartment, a newer car, and daily takeout quietly eat every single raise.",
-      "image_prompt": "Stickman stressed in front of giant luxury car and house piggy bank"
+      "narration": "Then he hears it... bzzzz. One tiny mosquito is flying right beside his ear.",
+      "image_prompt": "A mosquito buzzes close to the stickman's face; he wakes up shocked with wide eyes."
     },
     {
-      "narration": "Rich people break this trap by locking their savings first before spending a rupee.",
-      "image_prompt": "Stickman locking gold coins inside heavy steel vault safe"
+      "narration": "He waves his arms, jumps out of the tent, and starts running in every direction.",
+      "image_prompt": "Stickman runs around the campsite in panic trying to escape a mosquito."
     },
     {
-      "narration": "Save your raise before you see it—or you will work forever for nothing.",
-      "image_prompt": "Stickman pointing at viewer beside glowing hourglass of gold coins"
+      "narration": "By sunrise, the mosquito is still there... and the stickman is sleeping in his car.",
+      "image_prompt": "Exhausted stickman laughs weakly beside the tent as the sun rises over the mountains."
     }
   ]
 }
