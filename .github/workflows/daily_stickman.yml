@@ -3,8 +3,19 @@ name: Daily Stickman Short
 on:
   workflow_dispatch:         # manual test only; no automatic schedule
     inputs:
+      topic:
+        description: "Choose a funny Stickman story topic"
+        type: choice
+        options:
+          - random
+          - "I Tried to Save Money... Then I Entered a Supermarket 😂"
+          - "My Alarm Clock Became My Worst Enemy 😂"
+          - "I Joined the Gym and Immediately Regretted It 😂"
+          - "I Pretended to Work When the Boss Walked In 😂"
+          - "I Tried Cooking One Egg and Made a Disaster 😂"
+        default: random
       scenes:
-        description: "number of scenes (empty = default; for ai mode try 1 first, it costs credits)"
+        description: "Number of scenes (leave empty for all scenes)"
         type: string
         default: ""
 
@@ -47,6 +58,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           MOTION: rig
           N_SCENES: ${{ github.event.inputs.scenes }}
+          STICKMAN_TOPIC: ${{ github.event.inputs.topic }}
           DIALOGUE_LANG: Urdu
           ENABLE_YOUTUBE_UPLOAD: "false"
           ALLOW_YOUTUBE_UPLOAD: "false"
