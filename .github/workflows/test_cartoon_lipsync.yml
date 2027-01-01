@@ -53,6 +53,9 @@ jobs:
           pip install -r requirements.txt
           pip install google-genai gTTS
 
+      - name: Check Python syntax
+        run: python -m py_compile main.py rig.py
+
       - name: Render one Urdu scene with speech-driven mouth curves
         env:
           MOTION: rig
