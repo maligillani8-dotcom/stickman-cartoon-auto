@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import math
 import random
@@ -16,6 +17,15 @@ from google.genai import types
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+
+
+# Force UTF-8 console output so Urdu text cannot crash Windows/Actions logs.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
 
 try:
     from gtts import gTTS
