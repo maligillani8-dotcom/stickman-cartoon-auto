@@ -1,35 +1,35 @@
 {
   "topics": [
     {
-      "topic": "I Tried to Save Money... Then I Entered a Supermarket 😂",
-      "title": "I Tried to Save Money... Then I Entered a Supermarket 😂 #Shorts",
+      "topic": "سپر مارکیٹ میں بچت کا منصوبہ 😂",
+      "title": "سپر مارکیٹ میں بچت کا منصوبہ 😂 #Shorts",
       "scenes": [
         {
-          "dialogue": "Today I am saving every penny. Nothing can tempt me!",
+          "dialogue": "آج میں صرف ایک چیز خریدوں گا، پیسے بالکل ضائع نہیں کروں گا!",
           "background": "supermarket",
           "action": "walk",
           "mood": "smug"
         },
         {
-          "dialogue": "Wait... why are these snacks looking directly at me?",
+          "dialogue": "ارے واہ! یہ چپس تو مجھے آواز دے رہی ہیں!",
           "background": "supermarket",
           "action": "surprised",
           "mood": "surprised"
         },
         {
-          "dialogue": "I will buy just one thing. Just one. Promise!",
+          "dialogue": "بس ایک پیکٹ... اچھا دو پیکٹ لے لیتا ہوں!",
           "background": "supermarket",
           "action": "point",
           "mood": "happy"
         },
         {
-          "dialogue": "How did I end up with a trolley full of snacks?",
+          "dialogue": "یہ پوری ٹرالی کس نے بھر دی؟ میں نے تو کچھ خریدا ہی نہیں!",
           "background": "supermarket",
           "action": "fall",
           "mood": "dizzy"
         },
         {
-          "dialogue": "My savings are gone... but at least I have biscuits!",
+          "dialogue": "بچت تو نہ ہوئی، لیکن بسکٹ بہت سارے مل گئے!",
           "background": "supermarket",
           "action": "laugh",
           "mood": "laugh"
@@ -37,71 +37,71 @@
       ]
     },
     {
-      "topic": "My Alarm Clock Became My Worst Enemy 😂",
-      "title": "My Alarm Clock Became My Worst Enemy 😂 #Shorts",
+      "topic": "الارم گھڑی میری دشمن بن گئی 😂",
+      "title": "الارم گھڑی میری دشمن بن گئی 😂 #Shorts",
       "scenes": [
         {
-          "dialogue": "Tomorrow I am waking up at five. New life starts now!",
+          "dialogue": "کل سے میں صبح پانچ بجے اٹھوں گا، پکا وعدہ!",
           "background": "bedroom",
           "action": "point",
           "mood": "smug"
         },
         {
-          "dialogue": "Five AM already? No, no, that cannot be real!",
+          "dialogue": "پانچ بج گئے؟ ابھی تو میں نے آنکھیں بند کی تھیں!",
           "background": "bedroom",
           "action": "surprised",
           "mood": "surprised"
         },
         {
-          "dialogue": "Just five more minutes. I deserve five more minutes.",
+          "dialogue": "صرف پانچ منٹ اور... پلیز مجھے سونے دو!",
           "background": "bedroom",
           "action": "sit",
           "mood": "sad"
         },
         {
-          "dialogue": "Why is the alarm getting louder? Make it stop!",
+          "dialogue": "یہ الارم بند کیوں نہیں ہوتا؟ میری جان چھوڑ دو!",
           "background": "bedroom",
           "action": "angry",
           "mood": "angry"
         },
         {
-          "dialogue": "Good morning... wait, it is already afternoon?!",
+          "dialogue": "صبح ہو گئی؟ ارے یہ تو دوپہر ہے!",
           "background": "bedroom",
-          "action": "fall",
+          "action": "laugh",
           "mood": "dizzy"
         }
       ]
     },
     {
-      "topic": "I Joined the Gym and Immediately Regretted It 😂",
-      "title": "I Joined the Gym and Immediately Regretted It 😂 #Shorts",
+      "topic": "جم گیا اور فوراً پچھتایا 😂",
+      "title": "جم گیا اور فوراً پچھتایا 😂 #Shorts",
       "scenes": [
         {
-          "dialogue": "New month, new me. I am going to get super fit!",
+          "dialogue": "آج سے نئی زندگی! اب میں بہت طاقتور بنوں گا!",
           "background": "gym",
           "action": "walk",
           "mood": "happy"
         },
         {
-          "dialogue": "That weight looks small. I can lift that easily.",
+          "dialogue": "یہ چھوٹا سا وزن تو میں آسانی سے اٹھا لوں گا!",
           "background": "gym",
           "action": "point",
           "mood": "smug"
         },
         {
-          "dialogue": "Okay... why is it not moving? Help!",
+          "dialogue": "ارے! یہ ہل کیوں نہیں رہا؟",
           "background": "gym",
           "action": "surprised",
           "mood": "surprised"
         },
         {
-          "dialogue": "I think my muscles have officially resigned.",
+          "dialogue": "میرے پٹھوں نے تو آج ہی استعفیٰ دے دیا!",
           "background": "gym",
           "action": "fall",
           "mood": "sad"
         },
         {
-          "dialogue": "Tomorrow I will train again. Maybe. Probably not.",
+          "dialogue": "کل دوبارہ آؤں گا... شاید!",
           "background": "gym",
           "action": "laugh",
           "mood": "laugh"
@@ -109,35 +109,35 @@
       ]
     },
     {
-      "topic": "I Pretended to Work When the Boss Walked In 😂",
-      "title": "I Pretended to Work When the Boss Walked In 😂 #Shorts",
+      "topic": "باس آتے ہی کام کرنے کا ڈرامہ 😂",
+      "title": "باس آتے ہی کام کرنے کا ڈرامہ 😂 #Shorts",
       "scenes": [
         {
-          "dialogue": "Finally, a quiet day. Time to do absolutely nothing!",
+          "dialogue": "آج دفتر میں آرام ہی آرام ہے، کوئی کام نہیں!",
           "background": "office",
           "action": "sit",
           "mood": "smug"
         },
         {
-          "dialogue": "Wait! Footsteps! The boss is coming!",
+          "dialogue": "اوہ! باس کے قدموں کی آواز آ رہی ہے!",
           "background": "office",
           "action": "surprised",
           "mood": "surprised"
         },
         {
-          "dialogue": "Quick, open a spreadsheet. Look professional!",
+          "dialogue": "جلدی سے کمپیوٹر کھولو، بہت مصروف بنو!",
           "background": "office",
           "action": "run",
           "mood": "surprised"
         },
         {
-          "dialogue": "Yes boss, I am working on a very important report.",
+          "dialogue": "جی باس! میں بہت ضروری رپورٹ بنا رہا ہوں!",
           "background": "office",
           "action": "point",
           "mood": "happy"
         },
         {
-          "dialogue": "The report is just a blank page. I am a genius!",
+          "dialogue": "رپورٹ تو خالی ہے، لیکن اداکاری زبردست تھی!",
           "background": "office",
           "action": "laugh",
           "mood": "laugh"
@@ -145,38 +145,194 @@
       ]
     },
     {
-      "topic": "I Tried Cooking One Egg and Made a Disaster 😂",
-      "title": "I Tried Cooking One Egg and Made a Disaster 😂 #Shorts",
+      "topic": "ایک انڈا پکایا اور کچن تباہ 😂",
+      "title": "ایک انڈا پکایا اور کچن تباہ 😂 #Shorts",
       "scenes": [
         {
-          "dialogue": "Today I am becoming a master chef. Watch this!",
+          "dialogue": "آج میں شیف بن کر دکھاؤں گا، دیکھتے جاؤ!",
           "background": "kitchen",
           "action": "point",
           "mood": "smug"
         },
         {
-          "dialogue": "One egg, a little oil, and a tiny bit of confidence.",
+          "dialogue": "ایک انڈا، تھوڑا سا تیل، اور بہت سارا اعتماد!",
           "background": "kitchen",
           "action": "walk",
           "mood": "happy"
         },
         {
-          "dialogue": "Why is the pan smoking? Is that supposed to happen?",
+          "dialogue": "یہ دھواں کہاں سے آ رہا ہے؟",
           "background": "kitchen",
           "action": "surprised",
           "mood": "surprised"
         },
         {
-          "dialogue": "The egg is on the ceiling. How did it get up there?",
+          "dialogue": "انڈا چھت پر کیسے پہنچ گیا؟",
           "background": "kitchen",
           "action": "angry",
           "mood": "angry"
         },
         {
-          "dialogue": "Dinner is cancelled. I am ordering pizza!",
+          "dialogue": "کھانا منسوخ! آج پیزا منگوائیں گے!",
           "background": "kitchen",
           "action": "laugh",
           "mood": "laugh"
+        }
+      ]
+    },
+    {
+      "topic": "دو دوست اور ایک آخری پیزا 😂",
+      "title": "دو دوست اور ایک آخری پیزا 😂 #Shorts",
+      "scenes": [
+        {
+          "background": "kitchen",
+          "cast": "double",
+          "action": "point",
+          "actor2_action": "idle",
+          "dialogues": [
+            {
+              "speaker": "blue",
+              "text": "واہ! آخری پیزا کا ٹکڑا! یہ میرا ہے!"
+            },
+            {
+              "speaker": "green",
+              "text": "ایک منٹ دوست! میں نے اسے پہلے دیکھا تھا!"
+            }
+          ]
+        },
+        {
+          "background": "kitchen",
+          "cast": "double",
+          "action": "surprised",
+          "actor2_action": "angry",
+          "dialogues": [
+            {
+              "speaker": "blue",
+              "text": "دیکھا تم نے، لیکن اٹھایا تو میں نے ہے!"
+            },
+            {
+              "speaker": "green",
+              "text": "اچھا؟ تو پھر یہ پلیٹ میری ہوئی!"
+            }
+          ]
+        },
+        {
+          "background": "kitchen",
+          "cast": "double",
+          "action": "angry",
+          "actor2_action": "surprised",
+          "dialogues": [
+            {
+              "speaker": "blue",
+              "text": "پیزا چھوڑو، پلیٹ واپس کرو!"
+            },
+            {
+              "speaker": "green",
+              "text": "پہلے تم اپنا ہاتھ ہٹاؤ!"
+            }
+          ]
+        },
+        {
+          "background": "kitchen",
+          "cast": "double",
+          "action": "fall",
+          "actor2_action": "fall",
+          "dialogues": [
+            {
+              "speaker": "blue",
+              "text": "اوہ نہیں! پیزا فرش پر گر گیا!"
+            },
+            {
+              "speaker": "green",
+              "text": "مبارک ہو! اب فرش کھائے گا!"
+            }
+          ]
+        },
+        {
+          "background": "kitchen",
+          "cast": "double",
+          "action": "laugh",
+          "actor2_action": "laugh",
+          "dialogues": [
+            {
+              "speaker": "blue",
+              "text": "چلو آدھا آدھا کر لیتے ہیں!"
+            },
+            {
+              "speaker": "green",
+              "text": "اب کیا فائدہ؟ پیزا تو فرش پر ہے!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "topic": "دو دوست اور ایک ہی چھتری 😂",
+      "title": "دو دوست اور ایک ہی چھتری 😂 #Shorts",
+      "scenes": [
+        {
+          "background": "street",
+          "cast": "double",
+          "action": "walk",
+          "actor2_action": "walk",
+          "dialogues": [
+            {
+              "speaker": "blue",
+              "text": "بارش شروع ہو گئی، میری چھتری کے نیچے آ جاؤ!"
+            },
+            {
+              "speaker": "green",
+              "text": "شکریہ! لیکن چھتری اتنی چھوٹی کیوں ہے؟"
+            }
+          ]
+        },
+        {
+          "background": "street",
+          "cast": "double",
+          "action": "angry",
+          "actor2_action": "surprised",
+          "dialogues": [
+            {
+              "speaker": "blue",
+              "text": "تم سارا حصہ خود لے رہے ہو!"
+            },
+            {
+              "speaker": "green",
+              "text": "میں کیا کروں؟ میرے کندھے بھی ہیں!"
+            }
+          ]
+        },
+        {
+          "background": "street",
+          "cast": "double",
+          "action": "surprised",
+          "actor2_action": "surprised",
+          "dialogues": [
+            {
+              "speaker": "blue",
+              "text": "ارے! پانی تو میرے جوتوں میں آ گیا!"
+            },
+            {
+              "speaker": "green",
+              "text": "میرے جوتوں میں تو پورا تالاب ہے!"
+            }
+          ]
+        },
+        {
+          "background": "street",
+          "cast": "double",
+          "action": "laugh",
+          "actor2_action": "laugh",
+          "dialogues": [
+            {
+              "speaker": "blue",
+              "text": "اگلی بار دو چھتریاں لائیں گے!"
+            },
+            {
+              "speaker": "green",
+              "text": "اور ایک کشتی بھی ساتھ رکھیں گے!"
+            }
+          ]
         }
       ]
     }
