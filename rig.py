@@ -148,7 +148,7 @@ def skeleton(pose: dict, f: int, x: float, ground: float) -> dict:
 
 
 # ------------------------------------------------------------------ drawing
-def _face(d, head, hr, f, mood, t, ang, S):
+def _face(d, head, hr, f, mood, t, ang, S, talking=None):
     def T(ox, oy):
         x, y = f * ox * hr, oy * hr
         sn, co = math.sin(ang), math.cos(ang)
@@ -192,7 +192,10 @@ def _face(d, head, hr, f, mood, t, ang, S):
     mx, my = T(0.36, 0.40)
     a, b = 0.26 * hr * S, 0.17 * hr * S
     # Speech mouth: animated open/close while the character's own dialogue plays.
-    talking = (math.sin(t * 11.5) + 0.38 * math.sin(t * 19.0)) > 0.12
+    if talking is None:
+        talking = (math.sin(t * 11.5) + 0.38 * math.sin(t * 19.0)) > 0.12
+    else:
+        talking = bool(talking) and ((math.sin(t * 11.5) + 0.38 * math.sin(t * 19.0)) > -0.15)
     if talking:
         open_h = b * (0.62 + 0.38 * abs(math.sin(t * 8.0)))
         d.ellipse((mx - a * 0.52, my - open_h, mx + a * 0.52, my + open_h),
@@ -296,7 +299,7 @@ def draw_actor(d, spec, pose, f, x, ground, t):
     d.ellipse(((hd[0] - hr) * S, (hd[1] - hr) * S, (hd[0] + hr) * S, (hd[1] + hr) * S),
               fill=(255, 255, 255, 255), outline=black, width=int(4 * S))
     ang = f * math.radians(pose["lean"] + pose["head"]) + pts["_phi"]
-    _face(d, hd, hr, f, pose["mood"], t, ang, S)
+    _face(d, hd, hr, f, pose["mood"], t, ang, S, pose.get("talking"))
 
 
 # ------------------------------------------------------------------ scene renderer
@@ -320,7 +323,10 @@ def render_scene(bg: Image.Image, actors: list, ground_frac: float, dur: float, 
                 x = a["x0"] + (a["x1"] - a["x0"]) * _ease(t / max(dur - 0.3, 0.5))
             else:
                 x = a["x0"]
-            draw_actor(d, a["spec"], pose_for(a["action"], t, a.get("mood")), a["facing"], x * FW, ground, t)
+            pose = pose_for(a["action"], t, a.get("mood"))
+            if "talk_start" in a or "talk_end" in a:
+                pose["talking"] = float(a.get("talk_start", 0)) <= t <= float(a.get("talk_end", 0))
+            draw_actor(d, a["spec"], pose, a["facing"], x * FW, ground, t)
         frame = bg.copy()
         frame.alpha_composite(layer.reduce(SS))
         write(frame.convert("RGB").tobytes())
